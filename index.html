@@ -1221,7 +1221,7 @@ body.qp-on{overflow:hidden}
 
 <div class="tb">
   <button class="ham" onclick="tglDrawer()" aria-label="메뉴"><i></i><i></i><i></i></button>
-  <div class="ttl">재고 입출고 현황<small>TAEJIN DITECH · STOCK · <b style="color:#8FD4A8">v18.41 · 원소재 v11.54</b><span id="tbNow"> · 전체 · 2026-09</span></small></div>
+  <div class="ttl">재고 입출고 현황<small>TAEJIN DITECH · STOCK · <b style="color:#8FD4A8">v18.42 · 원소재 v11.54</b><span id="tbNow"> · 전체 · 2026-09</span></small></div>
   <span id="tbPage" style="margin-left:auto">🔗 LOT 추적</span>
   <div id="tbTools">
     <div id="dHd"><div>재고 입출고 현황<small>TAEJIN DITECH · MENU</small></div><span onclick="tglDrawer(0)">✕</span></div>
@@ -9208,7 +9208,12 @@ async function loadShipHist(force){
 function allShips(){
   const H=SHIP_H||[];
   const have=new Set(H.map(x=>x.src));
-  const rest=S.led.filter(r=>r.k==='출하'&&!(r.src&&have.has(r.src))&&!(H.length&&r.src&&String(r.src).indexOf('SHIP|')===0));
+  /* 출하 앱 이력(H)에 같은 출하(품번·날짜·수량)가 있으면 입출고 이력 쪽 전표는 뺀다
+     — 8월 엑셀 일괄등록(MAN)이 출하의뢰서와 같은 출하를 한 번 더 적어 둔 것이라 LOT 없이 '연결되지 않은 출하'로 떴다 */
+  const twin=new Set(H.map(x=>x.pn+'|'+x.d+'|'+x.q));
+  const rest=S.led.filter(r=>r.k==='출하'&&!(r.src&&have.has(r.src))&&!(H.length&&r.src&&String(r.src).indexOf('SHIP|')===0)
+    &&!(H.length&&String(r.src||'').indexOf('HIST|')===0)          /* 거래명세 기간 누적(1/1~8/10 합계) — 출하 한 건이 아니다. 개별 출하는 출하의뢰서 이력에 있다 */
+    &&!(H.length&&twin.has(r.pn+'|'+r.d+'|'+r.q)));
   return H.concat(rest);
 }
 /* 소재 → 제품 : 이 코일(또는 HEAT)이 어느 제품·어느 출하로 갔나 */
@@ -9470,7 +9475,9 @@ function secOne(coils,prod,ships){
   });
   (ships||[]).filter(x=>!usedShip[x.id]).forEach(x=>{
     rows.push(`<tr class="warn"><td class="l s" colspan="5">`
-      +`${x.nolot?'제품 LOT(생산일자)이 없는 출하 — 생산과 연결 불가':'연결되지 않은 출하'}</td>`
+      +`${(()=>{ const ls=parseShipLots(x.lot);
+          if(x.nolot||!ls.length) return '제품 LOT 미기록 출하 — '+(String(x.src||'').indexOf('SHIP|')===0?'출하의뢰서':String(x.src||'').indexOf('GN|')===0?'출하일반 앱':'전표')+'에 LOT 이 비어 있어 생산과 연결할 수 없습니다';
+          return '제품 LOT '+ls.map(d6to10).join(', ')+' 의 생산 기록이 조회 범위에 없습니다'; })()}</td>`
       +`<td class="l"><b>${esc(x.d)}</b> · ${nf(x.q)} EA<br><span class="s">${esc(x.pn)}`
       +`${custOf(x)?' · '+esc(custOf(x)):''}</span></td></tr>`);
   });
