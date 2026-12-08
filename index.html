@@ -1221,7 +1221,7 @@ body.qp-on{overflow:hidden}
 
 <div class="tb">
   <button class="ham" onclick="tglDrawer()" aria-label="메뉴"><i></i><i></i><i></i></button>
-  <div class="ttl">재고 입출고 현황<small>TAEJIN DITECH · STOCK · <b style="color:#8FD4A8">v18.42 · 원소재 v11.54</b><span id="tbNow"> · 전체 · 2026-09</span></small></div>
+  <div class="ttl">재고 입출고 현황<small>TAEJIN DITECH · STOCK · <b style="color:#8FD4A8">v18.43 · 원소재 v11.54</b><span id="tbNow"> · 전체 · 2026-09</span></small></div>
   <span id="tbPage" style="margin-left:auto">🔗 LOT 추적</span>
   <div id="tbTools">
     <div id="dHd"><div>재고 입출고 현황<small>TAEJIN DITECH · MENU</small></div><span onclick="tglDrawer(0)">✕</span></div>
@@ -8807,7 +8807,9 @@ function parseShipLots(v){
 const ymd6=d=>String(d||'').replace(/-/g,'').slice(2);        /* 2026-08-18 → 260818 */
 const d6to10=v=>{const d=String(v||'').replace(/\D/g,''); return d.length===6?'20'+d.slice(0,2)+'-'+d.slice(2,4)+'-'+d.slice(4,6):'';};
 /* 생산입고 전표의 소재 LOT 목록 */
-const prodLots=r=>String(r.lot||'').split(/[,·]/).map(x=>x.trim()).filter(Boolean);
+/* MES 생산실적은 LOT 이 많으면 'A,B,C 외 1' 처럼 앞 3개만 적는다 — 꼬리 '외 N' 은 LOT 이름이 아니므로 떼어 낸다 */
+const prodLots=r=>String(r.lot||'').split(/[,·]/).map(x=>x.replace(/\s*외\s*\d+\s*(개|건)?\s*$/,'').trim()).filter(Boolean);
+const prodLotMore=r=>{ const m=String(r.lot||'').match(/외\s*(\d+)\s*(개|건)?\s*$/); return m?+m[1]:0; };
 /* 설비 호기 → 이름 */
 /* MES 가동설비 모니터링과 같은 표기.
    machine_name 이 '36_300'(호기_톤수) 형태라 앞 숫자만 떼어 '36호기' 로 쓴다. */
@@ -9331,8 +9333,8 @@ function traceBack(key){
         .sort((x,y)=>String(y.d||'').localeCompare(String(x.d||'')));
       return cand[0]||null;
     };
-    if(ru2.length){ ru2.forEach(x=>{ put(S.coils.find(c=>c.rno&&String(c.rno)===String(x.rno))||rcvRef(x.rno)||rcvRef(x.lot)||byName(x.lot,r.pn,r.d)); }); }
-    else prodLots(r).forEach(l=>{ const mr=mountedRno(l,r); const c=(mr&&(S.coils.find(x=>x.rno&&String(x.rno)===mr)||rcvRef(mr)))||byName(l,r.pn,r.d)||rcvRef(l)
+    if(ru2.length){ ru2.forEach(x=>{ put(S.coils.find(c=>c.rno&&String(c.rno)===String(x.rno))||rcvRef(x.rno)||rcvRef(x.lot)||byName(x.lot,r.pn,r.d)||rcvRefByLot(x.lot,r.d,r.pn)); }); }
+    else prodLots(r).forEach(l=>{ const mr=mountedRno(l,r); const c=(mr&&(S.coils.find(x=>x.rno&&String(x.rno)===mr)||rcvRef(mr)))||byName(l,r.pn,r.d)||rcvRef(l)||rcvRefByLot(l,r.d,r.pn)
         ||S.coils.find(x=>String(x.cno).split('#')[0]===String(l).trim())      /* 규격 미등록이라도 이름이 같은 코일이면 연결 */
         ||S.coils.find(x=>x.rno&&String(x.rno)===String(l).replace(/-\d+$/,''));
       if(c)put(c); else if(!out.some(x=>x.lot===l&&!x.c))out.push({lot:l,c:null}); });
@@ -9428,9 +9430,9 @@ function secOne(coils,prod,ships){
     if(ru.length){
       const g=new Map();
       ru.forEach(x=>{ const k=x.rno||x.lot; const o=g.get(k)||{lot:x.lot||x.rno,rno:x.rno,kg:0}; o.kg+=x.kg||0; g.set(k,o); });
-      return [...g.values()].map(o=>({lot:o.lot,rno:o.rno,kg:o.kg,c:byRno(o.rno)||byName(o.lot,r)||coilOf(o.lot)}));
+      return [...g.values()].map(o=>({lot:o.lot,rno:o.rno,kg:o.kg,c:byRno(o.rno)||byName(o.lot,r)||coilOf(o.lot)||rcvRefByLot(o.lot,r.d,r.pn)}));
     }
-    return prodLots(r).map(l=>{ const rno=mountedRno(l,r); return {lot:l,rno,kg:usedKg(r,l),c:(rno&&byRno(rno))||byName(l,r)||coilOf(l)}; });
+    return prodLots(r).map(l=>{ const rno=mountedRno(l,r); return {lot:l,rno,kg:usedKg(r,l),c:(rno&&byRno(rno))||byName(l,r)||coilOf(l)||rcvRefByLot(l,r.d,r.pn)}; });
   };
   const shipsOf=r=>{
     const l6=ymd6(r.d);
@@ -9454,7 +9456,8 @@ function secOne(coils,prod,ships){
         +(info?`<span class="s">${info.ms&&info.ms!==l?' · HEAT '+esc(info.ms):''}${info.sup?' · '+esc(info.sup):''}`
             +`${(info.mt||info.t||info.w)?'<br>'+esc([info.mt,(info.t?info.t+'t':''),(info.w?info.w+'W':'')].filter(Boolean).join(' × ')):''}</span>`
           :'<span class="s ng"> · 코일대장 없음</span>');
-    }).join('<hr>'):'<span class="s ng">투입 LOT 미기록</span>';
+    }).join('<hr>')+((!(S.ru||[]).some(x=>x.d===r.d&&x.pn===r.pn)&&prodLotMore(r))?`<hr><span class="s ng">외 ${prodLotMore(r)}개 LOT — MES 생산실적에 앞 3개만 적혀 있어 나머지 이름은 알 수 없습니다</span>`:'')
+      :'<span class="s ng">투입 LOT 미기록</span>';
     const sH=sh.length?sh.map(x=>`<b>${esc(x.d)}</b> · ${nf(x.q)} EA`
       +`<br><span class="s">${custOf(x)?esc(custOf(x)):'<span class="ng">고객 미지정</span>'}</span>`).join('<hr>')
       :'<span class="s">미출하</span>';
@@ -12007,6 +12010,19 @@ let rawMesBusy=false, RCV_REF=new Map();
 function rcvRef(k){
   const v=String(k||'').trim(); if(!v) return null;
   return RCV_REF.get(v)||RCV_REF.get(v.replace(/-\d+$/,''))||RCV_REF.get(v.split('|')[0])||null;
+}
+/* LOT 이름으로 기준일 이전 입고 참고기록을 찾는다 — 생산 전표에는 입고번호 없이 LOT 이름만 남은 경우가 많다.
+   같은 이름이면 생산일 이전 입고분 중 규격이 맞는 가장 최근 입고 */
+let _refNm=null,_refNmSrc=null;
+function rcvRefByLot(l,d,pn){
+  const L=String(l||'').trim().toUpperCase(); if(!L) return null;
+  if(_refNmSrc!==RCV_REF){ _refNm=new Map();
+    RCV_REF.forEach(q=>{ const k=String(q.cno||'').split('#')[0].trim().toUpperCase(); if(!k)return;
+      if(!_refNm.has(k))_refNm.set(k,[]); _refNm.get(k).push(q); });
+    _refNmSrc=RCV_REF; }
+  const cand=(_refNm.get(L)||[]).filter(q=>!d||!q.d||q.d<=d);
+  const ok=pn&&typeof specOkFor==='function'?cand.filter(q=>{ try{ return specOkFor(q,pn); }catch(e){ return false; } }):cand;
+  return (ok.length?ok:cand).slice().sort((x,y)=>String(y.d||'').localeCompare(String(x.d||'')))[0]||null;
 }
 const MES_FROM='2026-05-01';
 /* MES 소재 동기화(회사 PC mes_raw_sync.py) 마지막 시각 — MES 에서 지운 입고는 이 시각 뒤 동기화가 돌아야 앱에서 빠진다 */
