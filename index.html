@@ -1221,7 +1221,7 @@ body.qp-on{overflow:hidden}
 
 <div class="tb">
   <button class="ham" onclick="tglDrawer()" aria-label="메뉴"><i></i><i></i><i></i></button>
-  <div class="ttl">재고 입출고 현황<small>TAEJIN DITECH · STOCK · <b style="color:#8FD4A8">v18.44 · 원소재 v11.54</b><span id="tbNow"> · 전체 · 2026-09</span></small></div>
+  <div class="ttl">재고 입출고 현황<small>TAEJIN DITECH · STOCK · <b style="color:#8FD4A8">v18.45 · 원소재 v11.54</b><span id="tbNow"> · 전체 · 2026-09</span></small></div>
   <span id="tbPage" style="margin-left:auto">🔗 LOT 추적</span>
   <div id="tbTools">
     <div id="dHd"><div>재고 입출고 현황<small>TAEJIN DITECH · MENU</small></div><span onclick="tglDrawer(0)">✕</span></div>
@@ -6596,7 +6596,7 @@ body.qp-on{overflow:hidden}
       </div>
     </details>
     <div class="fld"><label>단가 (원/EA) — 재고금액 산출용 · 재고조사서 기준</label>
-      <input type="number" id="yPrice" placeholder="예) 105" min="0" step="1"></div>
+      <input type="number" id="yPrice" placeholder="예) 105 또는 263.8" min="0" step="any"></div>
     <div class="fld" id="yCurBox" style="background:#FFFDE7;border:1px solid #E0D9A8;border-radius:7px;padding:9px 11px">
       <label style="color:#946200">현재고 수정 (실사 수량 입력 → [저장]하면 그 날 재고가 이 수량으로 💾 고정)</label>
       <div style="display:flex;gap:8px;align-items:center">
@@ -6925,6 +6925,9 @@ function baseDateGuard(it,d){
   return false;
 }
 const nf=n=>Math.round(n||0).toLocaleString('ko-KR');
+/* 단가 표시 — 소수점 단가(263.8 등)는 그대로 보인다 */
+const pf=n=>(+n||0).toLocaleString('ko-KR',{maximumFractionDigits:2});
+const prRound=v=>Math.round((+v||0)*100)/100;
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const kindIO=k=>(KINDS.find(x=>x[0]===k)||['','O'])[1];
 const $=id=>document.getElementById(id);
@@ -7893,9 +7896,12 @@ const DEF_PRICE={
 '45424-4G100L':146,
 '46464-4G100L':148
 };
+/* 추가 단가 — 이미 적용된 단가와 따로 한 번만 (2026-12-14 SBC 1113AD 263.8원) */
+const PRV2='20261214-1113AD';
+const DEF_PRICE2={'IW-BDA-1113AD':263.8,'OW-BDA-1113AD':263.8};
 async function applyPricePatch(){
-  const doNew=S.niv!==NIV, doPr=S.prv!==PRV;
-  if(!doNew&&!doPr)return;
+  const doNew=S.niv!==NIV, doPr=S.prv!==PRV, doPr2=S.prv2!==PRV2;
+  if(!doNew&&!doPr&&!doPr2)return;
   let ch=0; const miss=[];
   let addN=0;
   if(doNew) DEF_NEW_ITEMS.forEach(x=>{
@@ -7916,11 +7922,16 @@ async function applyPricePatch(){
     if(!hit.length){miss.push(raw);continue;}
     hit.forEach(it=>{ if(Math.round(+it.price||0)!==pr){ it.price=pr; touchItem(it); ch++; } });
   }
+  if(doPr2) for(const [pn,pr] of Object.entries(DEF_PRICE2)){
+    const hit=S.items.filter(i=>i.pn===pn||i.pn===pn+' [2F]');
+    if(!hit.length){miss.push(pn);continue;}
+    hit.forEach(it=>{ if(Math.abs((+it.price||0)-pr)>0.001){ it.price=pr; touchItem(it); ch++; } });
+  }
   if(ch){
     try{ await pushItems(true); }catch(e){ return; }   /* 실패 시 다음 새로고침에 재시도 */
-    toast(addN?'품목 '+addN+'개 신규 등록 (품목대장)':'부강스프링 단가 반영 (거래명세서 11/17 기준)');
+    toast(addN?'품목 '+addN+'개 신규 등록 (품목대장)':(doPr2?'SBC 1113AD 단가 263.8원 반영':'부강스프링 단가 반영 (거래명세서 11/17 기준)'));
   }
-  S.prv=PRV; S.niv=NIV; save();
+  S.prv=PRV; S.niv=NIV; S.prv2=PRV2; save();
   if(miss.length)console.warn('단가 반영 — 품목대장에 없는 품번:',miss.join(', '));
 }
 async function applyBxPatch(){
@@ -7954,7 +7965,7 @@ function itRow(it){
     else if(['bx','sf','bs'].includes(c)) v=Math.round(+v||0);   /* 정수 칸 — 소수 입력 시 저장 실패 방지 */
     else if(c==='pn') v=String(v||'').trim();
     else if(c==='base'||c==='pair'||c==='setp') v=(v==null||String(v).trim()==='')?null:String(v).trim();  /* 연결 칸은 비면 NULL */
-    else if(c==='price') v=(v==null||v==='')?null:Math.round(+v||0);                                         /* 단가(원) 정수 */
+    else if(c==='price') v=(v==null||v==='')?null:prRound(v);                                                 /* 단가(원) — 소수 둘째 자리까지 */
     else if(c==='hide') v=!!v;
     else v=v==null?'':String(v);
     o[c]=v;
@@ -7983,7 +7994,9 @@ async function pushItems(silent){
       /* 묶음이 통째로 거부되면 한 행씩 다시 올려 어느 품번이 문제인지 가려낸다
          (한 행 때문에 200건이 전부 저장 안 되던 문제 → 나머지는 저장되게) */
       for(const row of rows.slice(i,i+200)){
-        const r1=await post([row]);
+        let r1=await post([row]);
+        /* 서버 단가 칸이 정수형이면 소수 단가가 거부된다 → 반올림해서 한 번 더 (화면·이 기기는 소수 그대로) */
+        if(!r1.ok&&row.price!=null&&row.price!==Math.round(row.price)) r1=await post([Object.assign({},row,{price:Math.round(row.price)})]);
         if(!r1.ok){ let msg=''; try{ const j=await r1.json(); msg=j.message||j.hint||j.details||''; }catch(e){}
           bad.push({pn:row.pn,msg:(msg||('HTTP '+r1.status)).slice(0,120)}); }
       }
@@ -12864,7 +12877,7 @@ function saveItem(){
     setx:(+($('ySetx')&&$('ySetx').value)||0)||null,
     setp:($('ySetp')&&$('ySetp').value.trim())||null,
     hide:!!($('yHide')&&$('yHide').value),
-    price:(()=>{const v=$('yPrice')&&$('yPrice').value; return (v===''||v==null)?null:Math.round(+v||0);})()};
+    price:(()=>{const v=$('yPrice')&&$('yPrice').value; return (v===''||v==null)?null:prRound(v);})()};
   let tgt;
   if(i<0){
     const dup=S.items.find(x=>String(x.pn).trim()===pn);
@@ -15282,7 +15295,7 @@ function bkTable(y,edit){
       <td style="font-weight:800;background:#EEF4FF">${o.tot?nf(o.tot):dash}</td>
       <td style="font-weight:700;color:${o.po?(gap<0?'#B3261E':'#0B6B3A'):'#93A0AB'}">${o.po?(gap>0?'+':'')+nf(gap):dash}</td>
       <td style="font-weight:700;color:${rate==null?'#93A0AB':(rate<100?'#B3261E':'#0B6B3A')}">${rate==null?dash:Math.round(rate)+'%'}</td>
-      <td>${o.pr?nf(o.pr):dash}</td><td>${o.tot&&o.pr?nf(o.tot*o.pr):dash}</td></tr>`;
+      <td>${o.pr?pf(o.pr):dash}</td><td>${o.tot&&o.pr?nf(o.tot*o.pr):dash}</td></tr>`;
   }).join('');
   const tg=T.tot-T.po, tr=T.po?Math.round(T.tot/T.po*100)+'%':'-';
   return `<thead><tr><th>도번</th><th style="background:#FFF3A0">발주</th>
@@ -15715,7 +15728,7 @@ const SBC_DOC={
   /* home: 같은 소재를 쓰는 기종 중 원자재를 적는 행 (문서 기준) */
   '1106CB':{mold:'20SKA201A',pn:'OW-BDA-1106CB',p:[231,241],home:1}, '1106CA':{mold:'20SKA201A',pn:'OW-BDA-1106CA',p:[207,216]},
   '1113AA/D':{mold:'19SKA202A',pn:'OW-BDA-1113AA',p:[302,302],home:1}, '1113AA':{mold:'19SKA202A',pn:'OW-BDA-1113AA',p:[302,302],home:1},
-  '1113E':{mold:'22SKA201A',pn:'OW-BDA-1113E',p:[276,276]}, '1124BA':{mold:'19RDA613A',pn:'OW-BDA-1124',p:[231,231],home:1},
+  '1113E':{mold:'22SKA201A',pn:'OW-BDA-1113E',p:[276,276]}, '1113AD':{mold:'',pn:'OW-BDA-1113AD',p:[263.8,263.8]}, '1124BA':{mold:'19RDA613A',pn:'OW-BDA-1124',p:[231,231],home:1},
   '1165':{mold:'19SKA202A',pn:'OW-BDA-1165',p:[248,248],home:1}, '1179':{mold:'19RDA613A',pn:'OW-BDA-1179',p:[327,327],home:1},
   '1179C':{mold:'19RDA613A',pn:'OW-BDA-1179C',p:[304,304]}, '1159C':{mold:'19RDA613A',pn:'OW-BDA-1159C',p:[340,340]},
   '1159B':{mold:'19RDA613A',pn:'OW-BDA-1159B',p:[310,310],home:1}, '1156':{mold:'19RDA613A',pn:'OW-BDA-1156',p:[366,366],home:1},
@@ -15892,7 +15905,7 @@ function _printMonthReport(D){
       const tot3=a.sub+(pair?b.sub:0)+(raw?raw.amt:0);
       const row=(r,first)=>`<td class="c">${r.side}</td>${first?`<td class="c sf"${rs}>표면처리<br><b>${r.sf==='O'?'O':r.sf==='X'?'X':''}</b></td>`:''}
         <td class="r">${n(r.press)}</td><td class="r">${n(r.out)}</td><td class="r">${n(r.wd)}</td>
-        <td class="r bl">${n(r.tot)}</td><td class="r">${n(r.pr)}</td><td class="r">${n(r.sub)}</td>`;
+        <td class="r bl">${n(r.tot)}</td><td class="r">${r.pr?pf(r.pr):n(r.pr)}</td><td class="r">${n(r.sub)}</td>`;
       no++;
       body+=`<tr><td class="c"${rs}>${no}</td><td class="c cu"${rs}>SBC</td><td class="c s mold"${rs}>${esc(a.mold)}</td><td class="pn"${rs}><span class="s">Raceway Ring</span><br>${esc(a.dpn)}</td>${row(a,true)}
         <td class="r"${rs}>${raw?nf(raw.kg):'-'}</td><td class="r"${rs}>${raw?nf(raw.p):''}</td><td class="r"${rs}>${raw?nf(raw.amt):'-'}</td>
@@ -15938,7 +15951,7 @@ function _printMonthReport(D){
     const lines=rows.map(({it,cur,pr,sub,dead,raw,proc,f2},i)=>`<tr><td class="c">${i+1}</td><td class="c cu">${esc(cu)}</td><td class="c s">${esc(it.sp||'')}</td>
         <td class="pn">${esc(it.pn)}${f2?'<span class="f2">2F</span>':''}</td><td class="c">${proc}</td>
         <td class="r">${it.bx?nf(it.bx):''}</td>
-        <td class="r bl${dead?' lg':(cur<0?' ng':'')}">${cur?nf(cur):'-'}</td><td class="r">${pr?nf(pr):''}</td><td class="r">${sub?nf(sub):'-'}</td>
+        <td class="r bl${dead?' lg':(cur<0?' ng':'')}">${cur?nf(cur):'-'}</td><td class="r">${pr?pf(pr):''}</td><td class="r">${sub?nf(sub):'-'}</td>
         <td class="r">${raw?nf(raw.kg):''}</td><td class="r">${raw?nf(raw.p):''}</td><td class="r">${raw?nf(raw.amt):'-'}</td>
         <td class="r">${(sub+(raw?raw.amt:0))?nf(sub+(raw?raw.amt:0)):'-'}</td><td class="s">${[dead?'장기보관품':'',raw&&raw.note?raw.note:''].filter(Boolean).join(' · ')}</td></tr>`);
     const {q,amt,rkg,ramt}=stat[cu];
@@ -16404,7 +16417,7 @@ function countSheetPage(cu,rows,showCur,td,pno,ptot,skipZero){
           +'<td class="r'+(v.cur<0?' ng':'')+'">'+nf(v.cur)+'</td>'
         : '<td class="r"></td><td class="r"></td>')
       +'<td class="w"></td><td class="w"></td>'
-      +'<td class="r s">'+(it.price?nf(it.price):'')+'</td>'
+      +'<td class="r s">'+(it.price?pf(it.price):'')+'</td>'
       +'<td class="r">'+((showCur&&it.price)?nf((+it.price||0)*(v.cur||0)):'')+'</td>'
       +'<td class="w2"></td></tr>';
   }).join('');
