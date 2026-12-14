@@ -1221,7 +1221,7 @@ body.qp-on{overflow:hidden}
 
 <div class="tb">
   <button class="ham" onclick="tglDrawer()" aria-label="메뉴"><i></i><i></i><i></i></button>
-  <div class="ttl">재고 입출고 현황<small>TAEJIN DITECH · STOCK · <b style="color:#8FD4A8">v18.45 · 원소재 v11.54</b><span id="tbNow"> · 전체 · 2026-09</span></small></div>
+  <div class="ttl">재고 입출고 현황<small>TAEJIN DITECH · STOCK · <b style="color:#8FD4A8">v18.46 · 원소재 v11.54</b><span id="tbNow"> · 전체 · 2026-09</span></small></div>
   <span id="tbPage" style="margin-left:auto">🔗 LOT 추적</span>
   <div id="tbTools">
     <div id="dHd"><div>재고 입출고 현황<small>TAEJIN DITECH · MENU</small></div><span onclick="tglDrawer(0)">✕</span></div>
@@ -7897,8 +7897,17 @@ const DEF_PRICE={
 '46464-4G100L':148
 };
 /* 추가 단가 — 이미 적용된 단가와 따로 한 번만 (2026-12-14 SBC 1113AD 263.8원) */
-const PRV2='20261214-1113AD';
-const DEF_PRICE2={'IW-BDA-1113AD':263.8,'OW-BDA-1113AD':263.8};
+const PRV2='20261214-SBC';           /* SBC 단가 최신본 (열처리 후 최종단가) */
+const SBC_PRICE_KEYS=['1106CB','1106CA','1113AA','1113D','1113E','1113AD','1124BA','1165','1165A','1179','1179C','1159B','1159C','1156'];
+function sbcPriceMap(){
+  const M={}, bad=new Set();
+  SBC_PRICE_KEYS.forEach(k=>['INNER','OUTER'].forEach((sd,i)=>{
+    const pn=extPn(k,sd), pr=SBC_DOC[k]&&SBC_DOC[k].p[i]; if(!pn||!pr) return;
+    if(M[pn]!=null&&Math.abs(M[pn]-pr)>0.001) bad.add(pn); else M[pn]=pr; }));
+  bad.forEach(pn=>{ delete M[pn]; console.warn('SBC 단가 — 기종이 둘 이상 걸린 품번이라 건너뜀:',pn); });
+  M['IW-BDA-1113AD']=263.8; M['OW-BDA-1113AD']=263.8;
+  return M;
+}
 async function applyPricePatch(){
   const doNew=S.niv!==NIV, doPr=S.prv!==PRV, doPr2=S.prv2!==PRV2;
   if(!doNew&&!doPr&&!doPr2)return;
@@ -7922,14 +7931,14 @@ async function applyPricePatch(){
     if(!hit.length){miss.push(raw);continue;}
     hit.forEach(it=>{ if(Math.round(+it.price||0)!==pr){ it.price=pr; touchItem(it); ch++; } });
   }
-  if(doPr2) for(const [pn,pr] of Object.entries(DEF_PRICE2)){
+  if(doPr2) for(const [pn,pr] of Object.entries(sbcPriceMap())){
     const hit=S.items.filter(i=>i.pn===pn||i.pn===pn+' [2F]');
     if(!hit.length){miss.push(pn);continue;}
     hit.forEach(it=>{ if(Math.abs((+it.price||0)-pr)>0.001){ it.price=pr; touchItem(it); ch++; } });
   }
   if(ch){
     try{ await pushItems(true); }catch(e){ return; }   /* 실패 시 다음 새로고침에 재시도 */
-    toast(addN?'품목 '+addN+'개 신규 등록 (품목대장)':(doPr2?'SBC 1113AD 단가 263.8원 반영':'부강스프링 단가 반영 (거래명세서 11/17 기준)'));
+    toast(addN?'품목 '+addN+'개 신규 등록 (품목대장)':(doPr2?'SBC 단가 최신본 반영 (열처리 후 최종단가)':'부강스프링 단가 반영 (거래명세서 11/17 기준)'));
   }
   S.prv=PRV; S.niv=NIV; S.prv2=PRV2; save();
   if(miss.length)console.warn('단가 반영 — 품목대장에 없는 품번:',miss.join(', '));
@@ -15725,13 +15734,15 @@ function mrFileName(D){ return '재고조사서_'+D.Y+p2(D.M)+'_'+(D.MC?'마감�
 /* ═══ SBC 재고조사서 — 전공정이동표 기종 순서·양식 그대로 (9월 SBC 재고조사서 기준)
    사내 = PRESS + 검사대기·완제품, 외주업체(열처리·표면처리)는 따로. 단가는 기종·Inner/Outer 별 ═══ */
 const SBC_DOC={
-  /* home: 같은 소재를 쓰는 기종 중 원자재를 적는 행 (문서 기준) */
-  '1106CB':{mold:'20SKA201A',pn:'OW-BDA-1106CB',p:[231,241],home:1}, '1106CA':{mold:'20SKA201A',pn:'OW-BDA-1106CA',p:[207,216]},
-  '1113AA/D':{mold:'19SKA202A',pn:'OW-BDA-1113AA',p:[302,302],home:1}, '1113AA':{mold:'19SKA202A',pn:'OW-BDA-1113AA',p:[302,302],home:1},
-  '1113E':{mold:'22SKA201A',pn:'OW-BDA-1113E',p:[276,276]}, '1113AD':{mold:'',pn:'OW-BDA-1113AD',p:[263.8,263.8]}, '1124BA':{mold:'19RDA613A',pn:'OW-BDA-1124',p:[231,231],home:1},
-  '1165':{mold:'19SKA202A',pn:'OW-BDA-1165',p:[248,248],home:1}, '1179':{mold:'19RDA613A',pn:'OW-BDA-1179',p:[327,327],home:1},
-  '1179C':{mold:'19RDA613A',pn:'OW-BDA-1179C',p:[304,304]}, '1159C':{mold:'19RDA613A',pn:'OW-BDA-1159C',p:[340,340]},
-  '1159B':{mold:'19RDA613A',pn:'OW-BDA-1159B',p:[310,310],home:1}, '1156':{mold:'19RDA613A',pn:'OW-BDA-1156',p:[366,366],home:1},
+  /* home: 같은 소재를 쓰는 기종 중 원자재를 적는 행 (문서 기준)
+     p:[INNER,OUTER] = SBC 단가 최신본 (2026-12-14, 열처리 후 최종단가) */
+  '1106CB':{mold:'20SKA201A',pn:'OW-BDA-1106CB',p:[231.6,241.6],home:1}, '1106CA':{mold:'20SKA201A',pn:'OW-BDA-1106CA',p:[207.6,216.6]},
+  '1113AA/D':{mold:'19SKA202A',pn:'OW-BDA-1113AA',p:[302.8,302.8],home:1}, '1113AA':{mold:'19SKA202A',pn:'OW-BDA-1113AA',p:[302.8,302.8],home:1},
+  '1113D':{mold:'19SKA202A',pn:'OW-BDA-1113D',p:[306.8,306.8]},
+  '1113E':{mold:'22SKA201A',pn:'OW-BDA-1113E',p:[276.8,276.8]}, '1113AD':{mold:'',pn:'OW-BDA-1113AD',p:[263.8,263.8]}, '1124BA':{mold:'19RDA613A',pn:'OW-BDA-1124',p:[231.6,231.6],home:1},
+  '1165':{mold:'19SKA202A',pn:'OW-BDA-1165',p:[248.8,248.8],home:1}, '1165A':{mold:'19SKA202A',pn:'OW-BDA-1165A',p:[248.8,248.8]}, '1179':{mold:'19RDA613A',pn:'OW-BDA-1179',p:[327.8,327.8],home:1},
+  '1179C':{mold:'19RDA613A',pn:'OW-BDA-1179C',p:[304.8,304.8]}, '1159C':{mold:'19RDA613A',pn:'OW-BDA-1159C',p:[340.8,340.8]},
+  '1159B':{mold:'19RDA613A',pn:'OW-BDA-1159B',p:[310.8,310.8],home:1}, '1156':{mold:'19RDA613A',pn:'OW-BDA-1156',p:[366.8,366.8],home:1},
   '1156A':{mold:'19RDA613A',pn:'OW-BDA-1156A',p:[366,366]}};
 function sbcDoc(ext,MC,rawD){
   const used=new Set(), R=[];
