@@ -3,7 +3,7 @@
 <html lang="ko"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
 
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>재고 입출고 현황 v9.0 | 태진다이텍</title>
+<title>재고 입출고 현황 v9.1 | 태진다이텍</title>
 <style>
 :root{
   --ink:#1A1A1A; --sub:#666; --line:#B8BFC6; --line2:#E3E7EB; --bg:#E9ECEF; --paper:#fff;
@@ -994,6 +994,13 @@ body.qp-on{overflow:hidden}
 .trc-more>summary::before{content:"▸ ";color:#93A0AB}
 .trc-more[open]>summary::before{content:"▾ "}
 @media print{ .trc-more{display:block} .trc-more>summary{display:none} }
+/* LOT 추적서 인쇄 — 스크롤 높이로 줄이 잘리지 않게 펼치고, 조회 안내 상자는 뺀다 */
+@media print{
+  #p-trc .guide{display:none!important}
+  #p-trc .gw,#p-trc .gw .scroll{max-height:none!important;overflow:visible!important}
+  #trcOne .onewrap{min-width:0}
+  #trcOne tr{page-break-inside:avoid;break-inside:avoid}
+}
 
 .chkTag{display:inline-block;margin-left:4px;padding:0 4px;border-radius:3px;background:#FDECEA;color:#B3261E;font-size:10px;font-weight:800;font-family:var(--sans);white-space:nowrap;vertical-align:middle}
 /* 재고 실사표 — 품번·품명·보관위치는 내용 길이에 맞춰 줄어든다 */
@@ -6128,6 +6135,10 @@ body.qp-on{overflow:hidden}
           방향을 자동으로 판단해 <b>밀시트 ↔ 생산 ↔ 출하</b>를 이어 보여줍니다.<br>
         · 연결 근거는 이렇습니다 — 생산입고 전표의 <b>LOT 칸에 그날 투입한 소재 LOT</b>, <b>거래처 칸에 설비 호기</b>가 들어옵니다.
           출하 전표의 <b>LOT 칸은 제품 LOT = 생산일자(YYMMDD)</b>이며 <b>260818/19</b> 처럼 여러 날이 묶일 수 있습니다.<br>
+        · <b>SBC</b>는 세트(IW/OW-BDA-1106)로 생산하고 Inner·Outer 낱개로 나가므로, 품목대장의 <b>세트 품번</b>으로 생산과 출하를 잇습니다.
+          출하 칸에 실제 나간 기종(예: 1106CA Outer)이 함께 나옵니다.<br>
+        · <b>검사</b> 칸은 그 생산일·호기의 치수검사 판정·횟수·검사자이며, 검토·승인이 끝나면 그 이름도 나옵니다.
+          그날 검사가 없으면 앞뒤 3일 안의 검사를 날짜와 함께 보여줍니다.<br>
         · 고객 클레임 시 <b>출하일자 + 품번</b>으로 조회하면 그 물량이 어느 생산일·어느 설비·어느 코일·어느 밀시트에서 나왔는지 한 번에 확인됩니다.<br>
         · <b>고객사 · 기종명 · 금형제번</b>은 <b>품번 마스터</b>에서 가져옵니다.
           2026년 소재입고/출하현황(SKF) 엑셀의 소재·생산일자·출하일자 시트에서 뽑은 47품번이 들어 있습니다
@@ -9248,6 +9259,71 @@ function allShips(){
     &&!(H.length&&twin.has(r.pn+'|'+r.d+'|'+r.q)));
   return H.concat(rest);
 }
+/* 출하 품번 ↔ 생산 품번 : SBC 는 세트(IW/OW-BDA-1106)로 찍고 낱개(IW-·OW-)로 나간다.
+   품번이 같은 것만 이으면 SBC 는 모두 '미출하' 로 나오므로 세트 품번으로도 잇는다 */
+function trcLink(){
+  const p=new Map(S.items.map(i=>[i.pn,String(i.setp||'')]));
+  return (a,b)=>a===b||p.get(a)===b||p.get(b)===a;
+}
+/* ═══ 생산 LOT 의 검사성적 ═══ 그 생산일·품번의 치수검사 기록(qc_shipping_inspection).
+   MES 품번 ↔ 검사 품번은 생산·공정검사 대조와 같은 표(qc_mes_item_map)로 맞춘다 */
+let TRQ=null, TRQ_M=null, TRQ_AT=0, trcSeq=0;
+const trqOf=r=>TRQ_M&&(TRQ_M.get(String(r.src||'').split('|')[2])||TRQ_M.get(r.pn));
+async function loadTrcQc(prod){                                /* → 검사 기록 목록 · 못 읽으면 null */
+  const ds=(prod||[]).map(r=>r.d).filter(Boolean).sort(); if(!ds.length)return [];
+  const day=(d,n)=>{const t=new Date(d+'T00:00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10);};
+  const a=day(ds[0],-3), b=day(ds[ds.length-1],3), H={apikey:DF_KEY,Authorization:'Bearer '+DF_KEY}, U=IQC_URL+'/rest/v1/';
+  try{
+    if(!TRQ_M||Date.now()-TRQ_AT>10*60*1000){
+      const [map,part]=await Promise.all([
+        fetchAll(U+'qc_mes_item_map?select=mes_item_code,part_id,part_group,is_skip&order=mes_item_code.asc',H),
+        fetchAll(U+'qc_part?select=id,part_group&order=id.asc',H)]);
+      const M=new Map();
+      map.forEach(m=>{ const o=M.get(m.mes_item_code)||{ids:new Set(),skip:false}; M.set(m.mes_item_code,o);
+        if(m.is_skip)o.skip=true;
+        if(m.part_id)o.ids.add(m.part_id); else if(m.part_group)part.forEach(p=>{ if(p.part_group===m.part_group)o.ids.add(p.id); }); });
+      TRQ_M=M; TRQ_AT=Date.now();
+    }
+    const ids=new Set(); prod.forEach(r=>{ const m=trqOf(r); if(m)m.ids.forEach(x=>ids.add(x)); });
+    if(!ids.size)return [];
+    const ins=await fetchAll(U+'qc_shipping_inspection?select=id,part_id,ho,inspection_date,production_date_from,process_type,inspector,result,reviewer,approver'
+      +'&part_id=in.('+[...ids].join(',')+')'
+      +'&or=(and(inspection_date.gte.'+a+',inspection_date.lte.'+b+'),and(production_date_from.gte.'+a+',production_date_from.lte.'+b+'))&order=id.asc',H);
+    return ins.filter(x=>x.process_type!=='machining');
+  }catch(e){ console.warn('검사성적:',e.message); return null; }
+}
+/* 생산 한 줄의 검사 → {n:횟수, ng, who, rev, app, d:다른 날 검사일 때 그 날짜, ho:다른 호기 검사일 때 그 호기}
+   검사 제외 품목 {skip} · 품목 연결이 없는 품번 {nomap} · 검사 기록이 없으면 null */
+function qcOf(r){
+  if(!TRQ)return null;
+  const m=trqOf(r); if(!m)return {nomap:true};
+  if(m.skip)return {skip:true};
+  const mine=TRQ.filter(x=>m.ids.has(x.part_id)), at=x=>x.production_date_from||x.inspection_date;
+  let X=mine.filter(x=>at(x)===r.d), d='', oh='';
+  if(!X.length){                                          /* 그날 검사가 없으면 앞뒤 3일 안에서 가장 가까운 날 */
+    const gap=x=>Math.abs(new Date(at(x))-new Date(r.d))/864e5;
+    const near=mine.filter(x=>gap(x)<=3).sort((x,y)=>gap(x)-gap(y))[0]; if(!near)return null;
+    d=at(near); X=mine.filter(x=>at(x)===d);
+  }
+  const ho=hoNo(eqName(r.p));                              /* 같은 품번을 두 호기에서 찍은 날은 그 호기 검사만 */
+  if(ho){
+    const own=X.filter(x=>String(x.ho||'')===ho), nil=X.filter(x=>!x.ho);
+    if(own.length)X=own; else if(nil.length)X=nil; else oh=[...new Set(X.map(x=>x.ho))].join('·');
+  }
+  const names=k=>[...new Set(X.map(x=>x[k]||''))].filter(Boolean).join('·');
+  return {n:X.length, ng:X.filter(x=>x.result!=='OK').length, who:names('inspector'), d, ho:oh,
+    rev:X.every(x=>x.reviewer)?names('reviewer'):'', app:X.every(x=>x.approver)?names('approver'):''};
+}
+/* 검사 판정 글 — 화면과 엑셀이 같은 말을 쓴다 */
+const qcTxt=q=>!TRQ?'':!q?'검사 기록 없음':q.nomap?'품목 연결 없음':q.skip?'검사 제외 품목':(q.ng?'NG '+q.ng+' / ':'OK ')+q.n+'회';
+const qcNote=q=>q&&q.n?[q.d?q.d.slice(5)+' 검사':'',q.ho?q.ho+'호기 검사':''].filter(Boolean).join(' · '):'';
+function qcCell(r){
+  const q=qcOf(r), t=qcTxt(q);
+  if(!TRQ)return '<span class="s">-</span>';
+  if(!q||!q.n)return '<span class="s'+(q&&q.skip?'':' ng')+'">'+t+'</span>';
+  return `<b style="color:${q.ng?'#B3261E':'#0B6B3A'}">${t}</b>${qcNote(q)?`<br><span class="s ng">${esc(qcNote(q))}</span>`:''}`
+    +`<br><span class="s">${esc(q.who)}${q.rev?'<br>검토 '+esc(q.rev):''}${q.app?'<br>승인 '+esc(q.app):''}</span>`;
+}
 /* 소재 → 제품 : 이 코일(또는 HEAT)이 어느 제품·어느 출하로 갔나 */
 /* 그 생산일에 그 설비에 물려 있던 같은 LOT 이름의 코일 입고번호 (MES 장착 이력) */
 function mountedRno(l,r){
@@ -9279,11 +9355,11 @@ function traceFwd(key){
       prodLots(r).some(l=>{const u=l.toUpperCase(); return u===K||lotBase(u)===K||u.startsWith(K);}));
   }
   /* 생산일자별 제품LOT → 출하 찾기 */
-  const ships=[];
+  const ships=[], link=trcLink(), SH=allShips();
   prod.forEach(r=>{
     const lot6=ymd6(r.d);
-    allShips().forEach(x=>{
-      if(x.k!=='출하'||x.pn!==r.pn)return;
+    SH.forEach(x=>{
+      if(x.k!=='출하'||!link(x.pn,r.pn))return;
       if(!parseShipLots(x.lot).includes(lot6))return;
       if(!ships.some(y=>y.id===x.id))ships.push(Object.assign({},x,{src:r.d}));
     });
@@ -9291,11 +9367,11 @@ function traceFwd(key){
   /* 제품 LOT 이 안 적힌 출하(누적 전표·LOT 기록 이전분)는 연결이 안 되므로 참고로 붙인다 */
   const pns=[...new Set(prod.map(r=>r.pn))];
   pns.forEach(pn=>{
-    const lotShip=allShips().filter(x=>x.k==='출하'&&x.pn===pn&&parseShipLots(x.lot).length);
+    const lotShip=SH.filter(x=>x.k==='출하'&&link(x.pn,pn)&&parseShipLots(x.lot).length);
     const firstLot=lotShip.length?lotShip.map(x=>x.d).sort()[0]:'';
-    const orphan=prod.filter(r=>r.pn===pn&&(!firstLot||r.d<firstLot)&&!ships.some(y=>y.pn===pn&&parseShipLots(y.lot).includes(ymd6(r.d))));
+    const orphan=prod.filter(r=>r.pn===pn&&(!firstLot||r.d<firstLot)&&!ships.some(y=>link(y.pn,pn)&&parseShipLots(y.lot).includes(ymd6(r.d))));
     if(!orphan.length)return;
-    allShips().filter(x=>x.k==='출하'&&x.pn===pn&&!parseShipLots(x.lot).length&&x.d>=orphan[0].d)
+    SH.filter(x=>x.k==='출하'&&link(x.pn,pn)&&!parseShipLots(x.lot).length&&x.d>=orphan[0].d)
       .forEach(x=>{ if(!ships.some(y=>y.id===x.id))ships.push(Object.assign({},x,{src:'(제품LOT 없음 — 연결 불가)',nolot:1})); });
   });
   return {coils,prod,ships};
@@ -9304,15 +9380,16 @@ function traceFwd(key){
 function traceBack(key){
   const K=String(key||'').trim().toUpperCase();
   const R=trcRange();
-  const isDate=/^\d{4}-\d{2}-\d{2}$/.test(K), is6=/^\d{6}$/.test(K);
+  const isDate=/^\d{4}-\d{2}-\d{2}$/.test(K), is6=/^\d{6}$/.test(K), link=trcLink();
+  const KI=S.items.filter(i=>String(i.pn||'').toUpperCase()===K).map(i=>i.pn);
+  const hitPn=pn=>String(pn||'').toUpperCase().includes(K)||KI.some(p=>link(p,pn));      /* 세트 품번으로 찾으면 낱개도, 낱개로 찾으면 세트 생산도 */
   /* 조회 기간은 생산일 기준이다 — 출하일자로 찾을 때만 출하일에 건다.
      (11/09~11/10 생산분이 11/19 에 나갔으면 기간 밖이어도 그 출하가 붙어야 한다) */
   let ships=allShips().filter(r=>{
     if(r.k!=='출하')return false;
     if(isDate)return r.d===K;
     if(is6)return parseShipLots(r.lot).includes(K);
-    const pu=String(r.pn||'').toUpperCase();
-    if(pu===K||pu.includes(K))return true;
+    if(hitPn(r.pn))return true;
     const pi=pinfo(r.pn);                                  /* 금형제번·기종명으로도 찾는다 */
     return !!pi&&(String(pi.mold||'').toUpperCase()===K||String(pi.model||'').toUpperCase().includes(K));
   });
@@ -9322,7 +9399,7 @@ function traceBack(key){
     parseShipLots(x.lot).forEach(l6=>{
       const d=d6to10(l6); if(!d)return;
       S.led.forEach(r=>{
-        if(r.k!=='생산입고'||r.pn!==x.pn||r.d!==d)return;
+        if(r.k!=='생산입고'||r.d!==d||!link(x.pn,r.pn))return;
         if(!isDate&&!inRange(r.d,R))return;                 /* 기간 = 생산일 */
         const k2=r.id; if(seen.has(k2))return; seen.add(k2);
         prod.push(Object.assign({},r,{ship:x.d,shipLot:l6}));
@@ -9342,15 +9419,15 @@ function traceBack(key){
   /* 제품LOT 없이 품번만 물었을 때는 생산 전표에서 바로 */
   if(!isDate&&!is6){
     S.led.forEach(r=>{ if(r.k!=='생산입고'||!inRange(r.d,R)||seen.has(r.id))return;
-      const pu=String(r.pn||'').toUpperCase(), pi=pinfo(r.pn);
-      if(pu.includes(K)||(pi&&(String(pi.mold||'').toUpperCase()===K
+      const pi=pinfo(r.pn);
+      if(hitPn(r.pn)||(pi&&(String(pi.mold||'').toUpperCase()===K
         ||String(pi.model||'').toUpperCase().includes(K)))){ seen.add(r.id); prod.push(r); } });
   }
   /* 출하는 기간 안 생산분과 LOT 으로 이어진 것만 남긴다 (LOT 이 안 적힌 출하는 출하일이 기간 안일 때만 참고로) */
   if(!isDate){
-    const pk=new Set(prod.map(r=>r.pn+'|'+ymd6(r.d)));
+    const pk=new Map(); prod.forEach(r=>{ const l=ymd6(r.d); pk.set(l,(pk.get(l)||new Set()).add(r.pn)); });
     ships=ships.filter(x=>{ const ls=parseShipLots(x.lot);
-      return ls.length?ls.some(l=>pk.has(x.pn+'|'+l)):inRange(x.d,R); });
+      return ls.length?ls.some(l=>[...(pk.get(l)||[])].some(pn=>link(x.pn,pn))):inRange(x.d,R); });
   }
   /* 역추적 소재: MES 실사용(입고번호) 우선 — 같은 LOT 이름이라도 실제 투입된 코일만 */
   const out=[]; const put=c=>{ if(c&&!out.some(x=>x.c&&c&&x.c.id===c.id))out.push({lot:c.cno,c}); };
@@ -9385,12 +9462,12 @@ function trcDir(key){
 }
 
 async function rTrc(){
-  const key=$('trcQ').value.trim();
+  const key=$('trcQ').value.trim(), my=++trcSeq;               /* 새로 찾으면 앞서 찾던 결과는 그리지 않는다 */
   $('t_by').textContent=S.user||'-';
   $('t_dt').textContent=today()+' '+p2(new Date().getHours())+':'+p2(new Date().getMinutes());
   $('t_key').textContent=key||'-';
   if(!key){
-    $('t_dir').textContent='-';
+    $('t_dir').textContent='-'; $('trcBody').dataset.k='';
     $('trcBody').innerHTML='<div class="trc-empty">추적할 값을 입력하고 [🔍 추적]을 누르세요.<br>'
       +'소재 LOT · HEAT · 제품 품번 · 제품 LOT(생산일자 6자리) · 출하일자 모두 됩니다.</div>';
     return;
@@ -9402,6 +9479,7 @@ async function rTrc(){
     await loadShipHist(false);
   }
   await loadMatMaster();
+  if(my!==trcSeq)return;
   /* 조회 방향과 무관하게 화면은 언제나 소재입고 → 생산 → 출하 순으로 보여준다 */
   let coils,prod,ships;
   if(dir==='fwd'){ ({coils,prod,ships}=traceFwd(key)); }
@@ -9410,6 +9488,10 @@ async function rTrc(){
     prod=R.prod; ships=R.ships;
     coils=R.coils.map(({lot,c})=>c||{cno:lot,miss:1,wt:0,t:0,w:0});
   }
+  if($('trcBody').dataset.k!==key)$('trcBody').innerHTML='<div class="trc-empty">검사성적을 가져오는 중…</div>';   /* 자동 새로고침 때는 보던 결과를 그대로 둔다 */
+  const q=await loadTrcQc(prod);
+  if(my!==trcSeq)return;
+  TRQ=q; $('trcBody').dataset.k=key;
   const insp=(dir!=='fwd'&&!prod.length)?inspRows(key,ships,prod):[];
   const one=secOne(coils,prod,ships);
   const H=[];
@@ -9466,10 +9548,10 @@ function secOne(coils,prod,ships){
   };
   const shipsOf=r=>{
     const l6=ymd6(r.d);
-    return (ships||[]).filter(x=>!x.nolot&&x.pn===r.pn&&parseShipLots(x.lot).indexOf(l6)>=0);
+    return (ships||[]).filter(x=>!x.nolot&&parseShipLots(x.lot).indexOf(l6)>=0&&link(x.pn,r.pn));
   };
   const P=(prod||[]).slice().sort((a,b)=>String(a.d).localeCompare(String(b.d)));
-  const usedShip={}, usedCoil={}, rows=[];
+  const usedShip={}, usedCoil={}, rows=[], link=trcLink();
 
   P.forEach(r=>{
     const lots=prodLots(r), sh=shipsOf(r);
@@ -9489,7 +9571,7 @@ function secOne(coils,prod,ships){
     }).join('<hr>')+((!(S.ru||[]).some(x=>x.d===r.d&&x.pn===r.pn)&&prodLotMore(r))?`<hr><span class="s ng">외 ${prodLotMore(r)}개 LOT — MES 생산실적에 앞 3개만 적혀 있어 나머지 이름은 알 수 없습니다</span>`:'')
       :'<span class="s ng">투입 LOT 미기록</span>';
     const sH=sh.length?sh.map(x=>`<b>${esc(x.d)}</b> · ${nf(x.q)} EA`
-      +`<br><span class="s">${custOf(x)?esc(custOf(x)):'<span class="ng">고객 미지정</span>'}</span>`).join('<hr>')
+      +`<br><span class="s">${x.pn!==r.pn?esc(String(x.n||'').split(' · ')[1]||x.pn)+' · ':''}${custOf(x)?esc(custOf(x)):'<span class="ng">고객 미지정</span>'}</span>`).join('<hr>')
       :'<span class="s">미출하</span>';
     rows.push(`<tr><td class="l">${cH}</td>`
       +`<td class="c"><b>${esc(r.d)}</b><br><span class="s">${esc(ymd6(r.d))}</span></td>`
@@ -9497,17 +9579,18 @@ function secOne(coils,prod,ships){
       +`${mm.mold?' · '+esc(mm.mold):''}</span></td>`
       +`<td class="c">${nf(r.q)}</td>`
       +`<td class="c s">${esc(eqName(r.p))}</td>`
+      +`<td class="c">${qcCell(r)}</td>`
       +`<td class="l">${sH}</td></tr>`);
   });
 
   (coils||[]).filter(c=>c&&c.cno&&!usedCoil[cid(c)]&&!c.miss).forEach(c=>{
     rows.push(`<tr class="dim"><td class="l"><b>${esc(c.cno)}</b><br>${c.d?`<span class="rd">입고 ${esc(c.d)}</span>`:'<span class="s ng">입고일 미상</span>'}`
       +`<span class="s">${c.ms&&c.ms!==c.cno?' · HEAT '+esc(c.ms):''}${c.sup?' · '+esc(c.sup):''}</span></td>`
-      +`<td class="c s" colspan="4">생산 기록 없음${c.ref?' (기준일 이전 입고 · 참고)':''}</td>`
+      +`<td class="c s" colspan="5">생산 기록 없음${c.ref?' (기준일 이전 입고 · 참고)':''}</td>`
       +`<td class="l s">-</td></tr>`);
   });
   (ships||[]).filter(x=>!usedShip[x.id]).forEach(x=>{
-    rows.push(`<tr class="warn"><td class="l s" colspan="5">`
+    rows.push(`<tr class="warn"><td class="l s" colspan="6">`
       +`${(()=>{ const ls=parseShipLots(x.lot);
           if(x.nolot||!ls.length) return '제품 LOT 미기록 출하 — '+(String(x.src||'').indexOf('SHIP|')===0?'출하의뢰서':String(x.src||'').indexOf('GN|')===0?'출하일반 앱':'전표')+'에 LOT 이 비어 있어 생산과 연결할 수 없습니다';
           return '제품 LOT '+ls.map(d6to10).join(', ')+' 의 생산 기록이 조회 범위에 없습니다'; })()}</td>`
@@ -9522,14 +9605,15 @@ function secOne(coils,prod,ships){
     +`<span class="n">코일 ${(coils||[]).length} · 생산 ${P.length}건 ${nf(totQ)} EA · 출하 ${nf(totS)} EA</span></div>`
     +`<div class="trc-box"><div class="gw"><div class="scroll"><div class="onewrap">`
     +`<div class="onehead">`
-    +`<div class="hc g1" style="width:26%">① 소재입고<span class="hs">코일 LOT · 입고일 · HEAT · 업체 · 규격</span></div>`
-    +`<div class="hc g2" style="width:10%">② 생산일<span class="hs">제품 LOT</span></div>`
-    +`<div class="hc g2" style="width:20%">품번<span class="hs">기종 · 금형제번</span></div>`
-    +`<div class="hc g2" style="width:9%">수량<span class="hs">(EA)</span></div>`
-    +`<div class="hc g2" style="width:9%">설비</div>`
-    +`<div class="hc g3" style="width:26%">③ 출하<span class="hs">출하일 · 수량 · 고객</span></div></div>`
-    +`<table class="t one"><colgroup><col style="width:26%"><col style="width:10%"><col style="width:20%">`
-    +`<col style="width:9%"><col style="width:9%"><col style="width:26%"></colgroup>`
+    +`<div class="hc g1" style="width:25%">① 소재입고<span class="hs">코일 LOT · 입고일 · HEAT · 업체 · 규격</span></div>`
+    +`<div class="hc g2" style="width:9%">② 생산일<span class="hs">제품 LOT</span></div>`
+    +`<div class="hc g2" style="width:18%">품번<span class="hs">기종 · 금형제번</span></div>`
+    +`<div class="hc g2" style="width:8%">수량<span class="hs">(EA)</span></div>`
+    +`<div class="hc g2" style="width:7%">설비</div>`
+    +`<div class="hc g2" style="width:10%">검사<span class="hs">판정 · 검사자</span></div>`
+    +`<div class="hc g3" style="width:23%">③ 출하<span class="hs">출하일 · 수량 · 고객</span></div></div>`
+    +`<table class="t one"><colgroup><col style="width:25%"><col style="width:9%"><col style="width:18%">`
+    +`<col style="width:8%"><col style="width:7%"><col style="width:10%"><col style="width:23%"></colgroup>`
     +`<tbody>${rows.join('')}</tbody></table></div></div></div></div></div>`;
 }
 
@@ -9583,7 +9667,7 @@ function secProd(prod,back,insp){
       :P.length+'건 · '+nf(P.reduce((a,r)=>a+r.q,0))+' EA'}</span></div>
    <div class="trc-box">${P.length?`<div class="gw"><div class="scroll"><table class="t">
     <thead><tr><th>생산일자</th><th>제품 LOT</th><th>제품 품번</th><th>기종명</th><th>금형제번</th><th>수량(EA)</th>
-      <th>설비</th><th>투입 소재 LOT</th>${back?'<th>출하일</th>':''}</tr></thead><tbody>
+      <th>설비</th><th>투입 소재 LOT</th><th>검사</th>${back?'<th>출하일</th>':''}</tr></thead><tbody>
     ${P.map(r=>{const it=S.items.find(x=>x.pn===r.pn)||{nm:''}, pi=pinfo(r.pn)||{}, mm=matmOf(r.pn)||{};
       return `<tr>
       <td class="c">${r.d}</td><td class="c" style="font-weight:700">${ymd6(r.d)}</td>
@@ -9594,6 +9678,7 @@ function secProd(prod,back,insp){
       <td class="c" style="font-family:var(--sans)">${esc(eqName(r.p))}</td>
       <td class="l">${prodLots(r).map(l=>{const u=(S.ru||[]).filter(x=>x.d===r.d&&x.pn===r.pn&&(x.lot===l||x.rno===l)).reduce((a,x)=>a+x.kg,0);
         return esc(l)+(u?' <span style="color:#0B6B3A;font-family:var(--sans);font-size:10.5px">'+kg(u)+'kg</span>':'');}).join('<br>')}</td>
+      <td class="c" style="font-family:var(--sans)">${qcCell(r)}</td>
       ${back?'<td class="c">'+esc(r.ship||'')+'</td>':''}</tr>`;}).join('')}
     </tbody></table></div></div>`
    :((insp&&insp.length)?`<div style="background:#EAF3FF;border:1px solid #A9C4E0;border-radius:6px;padding:8px 10px;margin-bottom:6px;font-size:11.5px;color:#123E6B">
@@ -9647,12 +9732,14 @@ async function exportTrc(){
   const coils=dir==='fwd'?R.coils:R.coils.map(x=>x.c||{cno:x.lot,t:0,w:0,wt:0});
   const c1=T('① 소재입고 (밀시트)',['코일LOT','HEAT','재질','두께','폭','입고중량kg','공급업체','입고일','성적서','검사일','판정'],
     coils.map(c=>[c.cno,c.ms||'',c.mt||'',+c.t,+c.w,+c.wt,c.sup||'',c.d||'',c.cert||'',c.ins||'',c.iq||'']));
-  const c2=T('② 생산 (투입·설비)',['생산일자','제품LOT','품번','기종명','금형제번','수량EA','설비','투입 소재LOT'],
-    R.prod.map(r=>{const pi=pinfo(r.pn)||{};
-      return [r.d,ymd6(r.d),r.pn,pi.model||'',pi.mold||'',r.q,eqName(r.p),prodLots(r).join(' / ')];}));
-  const c3=T('③ 출하 (고객 납품)',['출하일자','품번','기종명','고객','수량EA','제품LOT'],
+  TRQ=await loadTrcQc(R.prod);
+  const c2=T('② 생산 (투입·설비·검사)',['생산일자','제품LOT','품번','기종명','금형제번','수량EA','설비','투입 소재LOT','검사 판정','검사자','검토','승인'],
+    R.prod.map(r=>{const pi=pinfo(r.pn)||{}, q=qcOf(r), v=q||{};
+      return [r.d,ymd6(r.d),r.pn,pi.model||'',pi.mold||'',r.q,eqName(r.p),prodLots(r).join(' / '),
+        qcTxt(q)+(qcNote(q)?' ('+qcNote(q)+')':''),v.who||'',v.rev||'',v.app||''];}));
+  const c3=T('③ 출하 (고객 납품)',['출하일자','품번','기종명','고객','수량EA','제품LOT','비고'],
     R.ships.map(r=>{const pi=pinfo(r.pn)||{};
-      return [r.d,r.pn,pi.model||'',custOf(r),r.q,parseShipLots(r.lot).join(' / ')];}));
+      return [r.d,r.pn,pi.model||'',custOf(r),r.q,parseShipLots(r.lot).join(' / '),r.n||''];}));
   const html='<html><head><meta charset="utf-8"><style>table{border-collapse:collapse;margin-bottom:18px}'
     +'td,th{border:1px solid #999;padding:3px 6px;font-size:11px;font-family:맑은 고딕}'
     +'th{background:#DCE3EF;font-weight:700}</style></head><body>'
