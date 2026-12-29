@@ -3,7 +3,7 @@
 <html lang="ko"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
 
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>재고 입출고 현황 v9.2 | 태진다이텍</title>
+<title>재고 입출고 현황 v9.3 | 태진다이텍</title>
 <script src="https://kimsanggi85-del.github.io/Daily-Production-Report/app_who.js?v=1" data-app="재고현황"></script>
 <style>
 :root{
@@ -6913,13 +6913,18 @@ function purgeExcl(){
   return {i:bi-S.items.length, l:bl-S.led.length};
 }
 /* 별칭 → 대표품번 정규화 (전표 유입 시 적용) */
+let IX=null;                                    /* 품번 찾아보기 {al:별칭표, sbc:기종→품번} — 한 번 만든 표는 그 계산 동안만 쓴다 */
+function itemX(){
+  if(!IX||IX.L!==S.items||IX.n!==S.items.length||IX.v!==LEDV){
+    const al=new Map(), put=(a,p)=>{ if(a&&!al.has(a))al.set(a,p); };
+    S.items.forEach(it=>{ put(it.pn,it.pn); if(it.al)it.al.split(',').forEach(a=>put(a.trim(),it.pn)); });
+    IX={L:S.items,n:S.items.length,v:LEDV,al,sbc:new Map()}; Promise.resolve().then(()=>{ IX=null; });
+  }
+  return IX;
+}
 function canonPn(pn){
   const k=String(pn||'').trim(); if(!k)return k;
-  for(const it of S.items){
-    if(it.pn===k)return k;
-    if(it.al&&it.al.split(',').some(a=>a.trim()===k))return it.pn;
-  }
-  return k;
+  const p=itemX().al.get(k); return p===undefined?k:p;
 }
 
 const boxOf=(it,cur)=>it&&it.bx?Math.floor((+cur||0)/it.bx):Math.round(+cur||0);
@@ -6988,18 +6993,20 @@ function load(){
      1단계: 전부  2단계: MES 실사용 이력·진단(새로고침 때 다시 받음)
      3단계: 서버에 이미 있는 제품 전표(src 있는 것) — 접속 때 서버에서 다시 받는다 */
 const SAVE_DROP1=['ru','eqRaw','iqcDiag','diag','lotDate'];
-let saveLvl=0;
+let saveLvl=0, SAVE_D=0;                                     /* 한 번 넘쳤으면 이 화면에서는 다음부터 그 단계로 바로 저장한다 */
 const save=()=>{
-  LEDV++;                                                    /* 고정수량 계산 캐시 무효화 */
+  LEDV++; SAVE_D=0;                                          /* 고정수량 계산 캐시 무효화 */
   const tryPut=o=>{ try{ localStorage.setItem(KEY,JSON.stringify(o)); return true; }catch(e){ return false; } };
-  if(tryPut(S)){ saveLvl=0; return; }
-  try{ localStorage.removeItem(KEY); }catch(e){}            /* 옛 큰 값을 먼저 지워 자리를 만든다 */
+  const room=()=>{ try{ localStorage.removeItem(KEY); }catch(e){} };   /* 옛 큰 값을 먼저 지워 자리를 만든다 */
+  if(!saveLvl){ if(tryPut(S)) return; room(); }
   const o1=Object.assign({},S); SAVE_DROP1.forEach(k=>delete o1[k]);
-  if(tryPut(o1)){ if(saveLvl<1)console.warn('저장공간 부족 — 다시 받을 수 있는 이력은 빼고 저장'); saveLvl=1; return; }
+  if(saveLvl<2){ if(tryPut(o1)){ if(saveLvl<1)console.warn('저장공간 부족 — 다시 받을 수 있는 이력은 빼고 저장'); saveLvl=1; return; } room(); }
   const o2=Object.assign({},o1,{led:(S.led||[]).filter(r=>!r.src||(String(r.src).indexOf('MAN|')===0&&r.md))});
   if(tryPut(o2)){ if(saveLvl<2)console.warn('저장공간 부족 — 서버 전표는 접속 때 다시 받음'); saveLvl=2; return; }
   saveLvl=3; toast('저장 공간 부족 — 이 기기에 저장하지 못했습니다 (서버에는 올라갑니다)');
 };
+/* 동기화 단계마다 5MB 를 통째로 다시 적지 않는다 — 동기화 중에는 표시만 해 두고 끝날 때 한 번 (받은 자료라 끊겨도 다시 받는다) */
+const saveS=()=>{ if(mesBusy){ LEDV++; SAVE_D=1; } else save(); };
 
 /* ═══════ 입출고 계산 ═══════ */
 const mStart=()=>ym+'-01';
@@ -7018,9 +7025,20 @@ function setxOf(it){
    Inner(IW-…)·Outer(OW-…) 품목은 setp 로 세트 부모를 가리키며,
    부모에 붙은 전표를 각자 그대로 물려받는다. (타발 12,000 → Inner 12,000 · Outer 12,000)
    출하·검사는 Inner/Outer 표기가 있으면 해당 품목에만 붙는다. */
-function ledgerOf(it){
-  const p=it.setp?String(it.setp):'';
-  return S.led.filter(r=>r.pn===it.pn||(p&&r.pn===p));
+function ledgerOf(it){ return ledRows(it.pn,it.setp?String(it.setp):''); }
+/* 품번별 전표 · 코일별 원소재 전표 묶음 — 품목마다 전표 13,000줄을 처음부터 훑지 않게 한 번만 나눠 둔다.
+   한 번 그리는 동안만 쓰고 바로 버리며, 그 사이 전표가 늘거나 줄면 다시 나눈다 (줄 순서는 원래대로) */
+let LX=null, MX=null;
+const dropX=()=>{ LX=MX=null; };
+function groupX(L,k){ const m=new Map(); L.forEach((r,i)=>{ const a=m.get(r[k]); if(a)a.push(i); else m.set(r[k],[i]); }); Promise.resolve().then(dropX); return {L,n:L.length,v:LEDV,m}; }
+function ledRows(...pns){
+  if(!LX||LX.L!==S.led||LX.n!==S.led.length||LX.v!==LEDV) LX=groupX(S.led,'pn');
+  const a=[...new Set(pns)].map(p=>p&&LX.m.get(p)).filter(Boolean);
+  return (a.length<2?a[0]||[]:[].concat(...a).sort((x,y)=>x-y)).map(i=>S.led[i]);
+}
+function mledOf(cid){
+  if(!MX||MX.L!==S.mled||MX.n!==S.mled.length||MX.v!==LEDV) MX=groupX(S.mled,'cid');
+  return (MX.m.get(cid)||[]).map(i=>S.mled[i]);
 }
 /* 전표의 실제 EA 수량 — 생산입고에만 세트 배수를 적용한다 */
 function effQ(r,it){
@@ -7094,7 +7112,7 @@ function zgSkip(r){
 }
 async function zgPull(){
   try{
-    const rows=await fetchAll(SB_URL+'/rest/v1/daily_production?select=ymd,item_code,shot_qty,normal_shot&ymd=gte.'+ZG_FROM,
+    const rows=await fetchAll(SB_URL+'/rest/v1/daily_production?select=ymd,item_code,shot_qty,normal_shot&ymd=gte.'+ZG_FROM+'&order=ymd.asc,machine_code.asc,item_code.asc,start_time.asc',
       {apikey:SB_KEY,Authorization:'Bearer '+SB_KEY});
     const M={}; (rows||[]).forEach(x=>{ const k=String(x.ymd||'').slice(0,10)+'|'+canonPn(String(x.item_code||'').trim());
       const o=M[k]=M[k]||{s:0,g:0}; o.s+=+x.shot_qty||0; o.g+=+x.normal_shot||0; });
@@ -7110,9 +7128,9 @@ function fixEff(it,take){
   const c=FIX_C.get(key);
   if(c&&c.led===S.led&&c.n===S.led.length&&c.v===LEDV) return c.eff;
   let eff=null;
-  if(S.led.some(r=>r.pn===it.pn&&isFixRow(r))){
+  if(ledRows(it.pn).some(isFixRow)){
     const D=new Map();
-    S.led.forEach(r=>{ if(r.d<=it.bd) return;
+    ledRows(it.pn,it.setp&&String(it.setp),it.base&&String(it.base)).forEach(r=>{ if(r.d<=it.bd) return;
       const fx=r.pn===it.pn&&isFixRow(r), t=fx?null:take(r); if(!fx&&!t) return;
       const o=D.get(r.d)||{s:0,fx:[]}; if(fx) o.fx.push(r); else o.s+=t.io==='I'?t.q:-t.q; D.set(r.d,o); });
     eff=new Map(); let bal=+it.bs||0;
@@ -7139,7 +7157,7 @@ function calc(it){
      검사입고·검사폐기는 그 품목의 마지막 재고 직접수정·실사일 이후분만 옮긴다 (takeOf).
      재고조정 전표는 각자 자기 품번에 붙은 것만. */
   const take=takeOf(it);
-  S.led.forEach(r=>{
+  ledRows(it.pn,setp,it.base&&String(it.base)).forEach(r=>{
     if(r.d<=it.bd) return;
     const t=take(r); if(!t) return;
     if(r.d<a){ open+=(t.io==='I'?t.q:-t.q); return; }
@@ -7265,6 +7283,7 @@ function dashGo(k){
   if(k==='cnt'){ try{ cntRemind(true); }catch(e){ setTab('cnt'); } return; }
   if(k==='sbc'){ const sel=$('sCu'); if(sel&&[...sel.options].some(o=>o.value==='SBC')){ sel.value='SBC'; sel.dispatchEvent(new Event('change',{bubbles:true})); } else fcOpen(); return; }
 }
+let DASH_T=0;
 function dashPaint(){
   try{ dailyPaint(); }catch(e){}
   const L=$('dashL'), R=$('dashR'); if(!L||!R) return;
@@ -7294,7 +7313,7 @@ function dashPaint(){
 }
 function rSum(){
   if(sumEdit||fixOpen()||document.querySelector('#tSum tr.sumDirty')) return;   /* 저장 안 한 재고 입력이 있으면 그대로 둔다 */   /* 입력 중이거나 카드 박스 칸이 펼쳐져 있으면 다시 그리지 않는다 */
-  setTimeout(()=>{ try{ dashPaint(); }catch(e){ console.warn('대시보드:',e.message); } },0);
+  if(!DASH_T) DASH_T=setTimeout(()=>{ DASH_T=0; try{ dashPaint(); }catch(e){ console.warn('대시보드:',e.message); } },0);
   fillSumCu();
   const scu=($('sCu')&&$('sCu').value)||'';
   const q=$('fq').value.trim().toLowerCase();
@@ -7743,7 +7762,7 @@ function clearCount(){S.items.forEach(it=>it.cnt=null);save();rCnt();toast('실�
 
 /* ═══════ 품목대장 ═══════ */
 /* ═══════ 품목대장 공유 동기화 (stock_item) ═══════ */
-const IT_TABLE='stock_item';
+const IT_TABLE='stock_item', Q_ITEM=SB_URL+'/rest/v1/'+IT_TABLE+'?select=*&order=pn.asc';
 const IT_COLS=['pn','nm','sp','un','bx','sf','bs','bd','cu','lc','wh','al','setx','setp','hide','base','pair','price'];
 const SESSION_T0=new Date().toISOString();
 /* ═══ 박스단위 일괄 교정 (박스단위_20260901.xlsx, SKF씰 기준) ═══
@@ -7994,6 +8013,14 @@ function itRow(it){
   });
   return o;
 }
+/* 서버에 있는 품목(받은 그대로)과 견줘 바뀐 품목만 올린다 — 전에는 하나만 고쳐도 240여 품목을 통째로 올려
+   느렸고, 다른 기기가 막 고친 품목을 옛 값으로 덮을 수 있었다. PR_INT = 서버 단가 칸이 정수형(소수 단가를 거절함).
+   서버 단가가 내 소수 단가를 반올림한 값이면 같은 것으로 본다 */
+let IT_SRV=new Map(), PR_INT=false;
+function itChanged(r){
+  const x=IT_SRV.get(r.pn); if(!x||Date.parse(x.ua)!==Date.parse(r.ua)) return true;
+  const o=itRow(x); return IT_COLS.some(c=>o[c]!==r[c]&&!(c==='price'&&r.price!=null&&Math.round(r.price)===o.price));
+}
 async function pushItems(silent){
   if(itBusy||!S.items.length)return; itBusy=true;
   try{
@@ -8005,22 +8032,27 @@ async function pushItems(silent){
       if(!ex||String(i.ua||'')>String(ex.ua||''))seenPn.set(k,i);
     });
     const dupN=S.items.filter(i=>i.pn).length-seenPn.size;
-    const srcs=[...seenPn.values()], rows=srcs.map(itRow);
+    const srcs=[...seenPn.values()], rows=srcs.map(itRow).filter(r=>!silent||itChanged(r));   /* 직접 누른 [공유 저장] 은 모두 올린다 */
     if(dupN&&!silent)toast('품번 중복 '+dupN+'건은 최신 것만 저장합니다');
     const post=async(batch)=>fetch(SB_URL+'/rest/v1/'+IT_TABLE+'?on_conflict=pn',
         {method:'POST',headers:itHeaders('return=minimal,resolution=merge-duplicates'),body:JSON.stringify(batch)});
     const bad=[];                                   /* 서버가 거부한 행 — 품번·사유 */
+    const whole=row=>row.price==null?row:Object.assign({},row,{price:Math.round(row.price)});
     for(let i=0;i<rows.length;i+=200){
-      const r=await post(rows.slice(i,i+200));
-      if(r.ok) continue;
+      let ch=rows.slice(i,i+200); if(PR_INT) ch=ch.map(whole);
+      let r=await post(ch);
+      /* 서버 단가 칸이 정수형이면 소수 단가가 거부된다 → 반올림해서 한 번 더 (화면·이 기기는 소수 그대로) */
+      if(!r.ok&&!PR_INT&&ch.some(x=>x.price!=null&&x.price!==Math.round(x.price))){ r=await post(ch.map(whole)); if(r.ok){ PR_INT=true; ch=ch.map(whole); } }
+      if(r.ok){ ch.forEach(x=>IT_SRV.set(x.pn,x)); continue; }
       /* 묶음이 통째로 거부되면 한 행씩 다시 올려 어느 품번이 문제인지 가려낸다
          (한 행 때문에 200건이 전부 저장 안 되던 문제 → 나머지는 저장되게) */
-      for(const row of rows.slice(i,i+200)){
+      for(const row of ch){
         let r1=await post([row]);
         /* 서버 단가 칸이 정수형이면 소수 단가가 거부된다 → 반올림해서 한 번 더 (화면·이 기기는 소수 그대로) */
         if(!r1.ok&&row.price!=null&&row.price!==Math.round(row.price)) r1=await post([Object.assign({},row,{price:Math.round(row.price)})]);
         if(!r1.ok){ let msg=''; try{ const j=await r1.json(); msg=j.message||j.hint||j.details||''; }catch(e){}
           bad.push({pn:row.pn,msg:(msg||('HTTP '+r1.status)).slice(0,120)}); }
+        else IT_SRV.set(row.pn,row);
       }
     }
     const badSet=new Set(bad.map(b=>b.pn));
@@ -8045,15 +8077,16 @@ async function pullItems(silent,strict){
   try{
     await itPullDel();                                 /* 삭제기록 먼저 */
     await chkPull();                                   /* 실물확인 표시 */
-    let rows=await fetchAll(SB_URL+'/rest/v1/'+IT_TABLE+'?select=*&order=pn.asc',
+    let rows=await fetchAll(Q_ITEM,
       {apikey:SB_KEY,Authorization:'Bearer '+SB_KEY});
+    IT_SRV=new Map(rows.map(r=>[r.pn,r]));
     await itPurgeServerDel(rows);                      /* 서버에 되살아난 삭제 품번 제거 */
     rows=rows.filter(r=>!DEL_PNS.has(r.pn)||(S.items||[]).some(i=>i.pend&&i.pn===r.pn));
     /* 내 로컬에 남은 삭제 품번도 정리 */
     if(DEL_PNS.size){
       const b=S.items.length;
       S.items=S.items.filter(i=>!DEL_PNS.has(i.pn)||i.pend);   /* 되살려 등록한(pend) 품목은 지우지 않는다 */
-      if(S.items.length!==b)save();
+      if(S.items.length!==b)saveS();
     }
     if(!rows.length){ await pushItems(true); return {add:0,upd:0}; }
     /* ═══ 서버 통째 채택 — 전표(v6.8)와 같은 원리. 병합을 없애 기기 간 품목수·기초일이
@@ -8081,7 +8114,7 @@ async function pullItems(silent,strict){
     S.items.push(...mine);
     S.items.sort((a,b)=>a.pn.localeCompare(b.pn,'en',{numeric:true}));
     if(mine.length)schedPush();
-    save();
+    saveS();
     const add=Math.max(0,S.items.length-before),upd=0;
     setItStat('🟢 품목 서버기준 '+S.items.length+'건');
     return {add,upd};
@@ -8092,6 +8125,7 @@ async function pullItems(silent,strict){
   }
 }
 async function delItemRemote(pn){
+  IT_SRV.delete(pn);
   try{ await fetch(SB_URL+'/rest/v1/'+IT_TABLE+'?pn=eq.'+encodeURIComponent(pn),
     {method:'DELETE',headers:itHeaders('return=minimal')}); }catch(e){}
 }
@@ -8102,7 +8136,7 @@ const CHK_KEY='tj_item_chk_v1';
 let CHK={}, CHK_FROM='2026-10-23', CHK_C={led:null,n:-1,v:-1,s:null};
 async function chkPull(){
   try{
-    const r=await fetch(SB_URL+'/rest/v1/kv_store?key=eq.'+CHK_KEY+'&select=value',{headers:itHeaders(),cache:'no-store'});
+    const r=await fget(kvUrl(CHK_KEY),{headers:itHeaders(),cache:'no-store'});
     if(!r.ok)return;
     const j=await r.json(); const v=j&&j[0]&&j[0].value;
     CHK=(v&&v.pns&&typeof v.pns==='object')?v.pns:{};
@@ -8126,7 +8160,7 @@ const ITEM_DEL_KEY='tj_item_del_v1';
 let DEL_PNS=new Set();
 async function itPullDel(){
   try{
-    const r=await fetch(SB_URL+'/rest/v1/kv_store?key=eq.'+ITEM_DEL_KEY+'&select=value',{headers:itHeaders()});
+    const r=await fget(kvUrl(ITEM_DEL_KEY),{headers:itHeaders()});
     if(!r.ok)return;
     const j=await r.json(); const v=j&&j[0]&&j[0].value;
     DEL_PNS=new Set(Array.isArray(v&&v.pns)?v.pns:[]);
@@ -8352,11 +8386,13 @@ const specKey=o=>[String(o.mt||'').toUpperCase().trim(),(+o.t||0).toFixed(2),(+o
 const tmm=v=>String(Math.round((+v||0)*100)/100);            /* 1.25 → "1.25", 0.60 → "0.6" */
 const specNm=o=>`${o.mt||'-'} ${tmm(o.t)}t × ${o.w?nf(o.w)+'W':'폭무관'}`;
 /* 재질 표기 정규화: SUS304 = STS304 = SUS-304 = sus 304 */
+const NM_C=new Map();                         /* 같은 표기는 한 번만 계산 */
 function normMt(v){
-  let k=String(v||'').toUpperCase().replace(/[\s\-_().]/g,'');
+  const s=String(v||''); let k=NM_C.get(s); if(k!==undefined) return k;
+  k=s.toUpperCase().replace(/[\s\-_().]/g,'');
   k=k.replace(/^(SUS|STS)/,'STS');          /* SUS ↔ STS 통일 */
   k=k.replace(/^KSD\d+/,'').replace(/^JISG\d+/,'').replace(/^ASTMA\d+M?/,'');
-  return k;
+  NM_C.set(s,k); return k;
 }
 const T_TOL=0.03, W_TOL=1;   /* 두께·폭 매칭 허용오차 (실측/공칭 편차 흡수) */
 function matchSpec(c,b){
@@ -8387,7 +8423,7 @@ function whyNoMatch(b){
 /* 코일 잔량(kg) = 입고중량 + 입고전표 − 출고전표 */
 function remOf(c){
   let v=+c.wt||0;
-  S.mled.forEach(m=>{if(m.cid===c.id)v+=(mKindIO(m.k)==='I'?m.q:-m.q);});
+  mledOf(c.id).forEach(m=>{v+=(mKindIO(m.k)==='I'?m.q:-m.q);});
   return Math.round(v*100)/100;
 }
 /* 원소재 기준일 — 지난달을 보면 그 달 말일 기준(마감 재고), 이번 달 이후는 지금 남은 양 */
@@ -8398,7 +8434,7 @@ function remAt(c,D){
   if(!c.d||c.d>D) return 0;
   if(c.mes){ const done=c.mes.pout||(c.mes.st==='2'?c.mes.pon:''); return (c.mes.st==='2'&&done&&done<=D)?0:(+c.wt||0); }
   let v=+c.wt||0;
-  S.mled.forEach(m=>{ if(m.cid===c.id&&m.d<=D) v+=(mKindIO(m.k)==='I'?m.q:-m.q); });
+  mledOf(c.id).forEach(m=>{ if(m.d<=D) v+=(mKindIO(m.k)==='I'?m.q:-m.q); });
   return Math.round(v*100)/100;
 }
 function coilSt(c){
@@ -8406,7 +8442,7 @@ function coilSt(c){
   if(c.mes){ if(c.mes.st==='2')return '소진'; if(c.mes.st==='1')return '사용중'; return '대기'; }
   const r=remOf(c);
   if(r<=0.5)return '소진';
-  return S.mled.some(m=>m.cid===c.id&&mKindIO(m.k)==='O')?'사용중':'대기';
+  return mledOf(c.id).some(m=>mKindIO(m.k)==='O')?'사용중':'대기';
 }
 /* 경과일 — 지난달을 보면 그 달 말일, 이번 달은 오늘 기준 */
 function coilAge(c){ return c.d?Math.floor((new Date(rawAsOf()||today())-new Date(c.d))/864e5):0; }
@@ -9198,10 +9234,8 @@ async function loadShipHist(force){
   /* 컬럼을 지정하지 않는다 — 출하의뢰서 앱 버전에 따라 destination 등이 없을 수 있다 */
   const tryKey=async key=>{
     const H={apikey:key,Authorization:'Bearer '+key};
-    const a=await fetchAll(IQC_URL+'/rest/v1/shipment_history?select=*&order=reg_date.asc,id.asc',H);
-    let b=[];
-    try{ b=await fetchAll(IQC_URL+'/rest/v1/move_history_tj?select=*&process=eq.'+encodeURIComponent('출하')+'&order=move_date.asc,id.asc',H); }
-    catch(e){ console.warn('출하(일반):',e.message); }
+    const [a,b]=await Promise.all([fetchAll(Q_SHP,H),
+      fetchAll(Q_MOV,H).catch(e=>{ console.warn('출하(일반):',e.message); return []; })]);
     return {a,b};
   };
   try{
@@ -11296,7 +11330,7 @@ async function syncIqc(silent){
     const JG={}, SP=S.spec||{}, LD=S.lotDate||{};
     let insN=0;
     try{
-      const ins=await fetchAll(IQC_URL+'/rest/v1/iqc_inspections?select=*&order=updated_at.desc,id.desc',
+      const ins=await fetchAll(Q_INS,
         {apikey:IQC_KEY,Authorization:'Bearer '+IQC_KEY});
       insN=ins.length;
       const putS=(k,v)=>{const key=String(k||'').trim(); if(key&&!SP[key])SP[key]=v;};
@@ -11333,7 +11367,7 @@ async function syncIqc(silent){
     };
 
     /* ② 소재입고(코일별 원본) */
-    const rows=await fetchAll(IQC_URL+'/rest/v1/'+IQC_TABLE+'?select=*&order=created_at.desc,id.desc',
+    const rows=await fetchAll(Q_CRT,
       {apikey:IQC_KEY,Authorization:'Bearer '+IQC_KEY});
     /* 최신 행 우선 + LOT@입고일 커버리지로 이중 적재 차단 (검사앱 v3.5 로직과 동일) */
     rows.sort((a,b)=>new Date(b.created_at||0)-new Date(a.created_at||0));
@@ -11386,6 +11420,11 @@ async function syncIqc(silent){
     S.iqcDiag=DG;
     let add=0,upd=0,hold=0,insHit=0,noIns=0,takeover=0,jgFix=0,estD=0,ownDup=0,preBase=0;
     const seen=new Set();
+    /* 코일 찾아보기 : 엑셀 대장분(코일번호·밀시트) · 원천표시 · MES 코일의 LOT */
+    const up=v=>String(v||'').toUpperCase(), ownC=new Set(), ownM=new Set(), bySrc=new Map(), mesBy=new Map();
+    S.coils.forEach(c=>{ if(!c.src){ ownC.add(up(c.cno)); ownM.add(up(c.ms)); return; }
+      if(!bySrc.has(c.src))bySrc.set(c.src,c);
+      if(c.src.indexOf('MESRCV|')===0){ const k=String(c.cno).split('#')[0], a=mesBy.get(k); if(a)a.push(c); else mesBy.set(k,[c]); } });
     picks.forEach(({r,lots,rd,group,full})=>{
       const mt=String(r.material_type||r.spec||'').trim().toUpperCase();
       const t=fnum(r.thickness), w=fnum(r.width_mm||r.width);
@@ -11419,12 +11458,10 @@ async function syncIqc(silent){
         seen.add(src);
         let cno=isNo?((r.heat_no||mt||'IQC')+'-'+(w||0)+'W-'+p2(i+1)):lot;
         /* 엑셀 대장에 같은 코일(또는 같은 밀시트·규격)이 이미 있으면 새로 만들지 않는다 */
-        const ownHit=S.coils.find(c=>!c.src&&(String(c.cno||'').toUpperCase()===cno.toUpperCase()
-          ||String(c.ms||'').toUpperCase()===String(r.heat_no||'').toUpperCase()));
-        if(ownHit){ ownDup++; return; }
-        let ex=S.coils.find(c=>c.src===src);
+        if(ownC.has(cno.toUpperCase())||ownM.has(up(r.heat_no))){ ownDup++; return; }
+        let ex=bySrc.get(src);
         if(!ex&&S.mesMode){                       /* MES 코일 중 같은 LOT 이면 판정·성적서만 갱신 */
-          S.coils.filter(c=>c.src&&c.src.indexOf('MESRCV|')===0&&String(c.cno).split('#')[0]===cno).forEach(c=>{
+          (mesBy.get(cno)||[]).forEach(c=>{
             const put={iq:jg,cert:jv?jv.cert:'',ins:jv?jv.ins:''};
             LOCKABLE.forEach(f=>{ if(isLocked(c,f))delete put[f]; });
             if(Object.keys(put).some(k=>c[k]!==put[k])){Object.assign(c,put);upd++;}
@@ -11438,7 +11475,7 @@ async function syncIqc(silent){
           if(S.mesMode){ preBase++; return; }
           if(S.coils.some(c=>c.src&&c.src.indexOf('MESSTK|')===0&&String(c.cno).split('#')[0]===cno)){ preBase++; return; }
           const t0=S.coils.find(c=>c.cno===cno&&c.src&&c.src.indexOf('MESLOT|')===0);
-          if(t0){ ex=t0; ex.src=src; takeover++; }
+          if(t0){ ex=t0; ex.src=src; bySrc.set(src,ex); takeover++; }
           else if(S.baseSet&&dRecv<rawBd()){ preBase++; return; }   /* 기준 재설정 이전 입고분 — 이미 기준재고에 반영됨 */
           else if(S.coils.some(c=>c.cno===cno))cno+='#'+String(rd).slice(5).replace('-','');
         }
@@ -11455,7 +11492,7 @@ async function syncIqc(silent){
           LOCKABLE.forEach(f=>{ if(isLocked(ex,f))delete put[f]; });   /* 손으로 고친 칸은 유지 */
           if(Object.keys(put).some(k=>ex[k]!==put[k])){ Object.assign(ex,put); upd++; }
         }else{
-          S.coils.push(Object.assign({id:S.cseq++,st:'대기',lc:''},o));add++;
+          const nc=Object.assign({id:S.cseq++,st:'대기',lc:''},o); S.coils.push(nc); bySrc.set(src,nc); add++;
         }
       });
     });
@@ -11491,7 +11528,7 @@ async function syncIqc(silent){
     });
     /* HEAT 코일과 슬릿 코일이 함께 있으면 모(母)코일에서 빼서 이중계상을 막는다 */
     const DH=dedupHeat();
-    if(add||upd||del||DH.n){save();fillBomSpec();autoBom(false);render();}
+    if(add||upd||del||DH.n){saveS();fillBomSpec();autoBom(false);render();}
     S.iqcLast=new Date().toISOString();
     if(!silent){
       const L=[];
@@ -11929,6 +11966,16 @@ function rawPayload(){
     cseq:S.cseq, mseq:S.mseq, iqcFrom:S.iqcFrom||'', baseSet:S.baseSet||''
   };
 }
+/* 서버 문서(마지막으로 받은 글자 그대로)와 올릴 내용이 같은가 — 기기마다 다른 번호(id·cid·cseq·mseq)와 시각(ua), 순서는 따지지 않는다 */
+let RAW_SRV='';
+function rawSame(p){
+  let v; try{ v=(JSON.parse(RAW_SRV||'[]')[0]||{}).value; }catch(e){} if(!v||!v.coils||!v.bom||!v.mled) return false;
+  const uid=x=>x.uid||x.mk||(x.cno+'|'+x.d+'|'+x.k+'|'+x.q), by=(L,k)=>{ const o={}, c={}; L.forEach(x=>{ const i=k(x); o[i+'|'+(c[i]=(c[i]||0)+1)]=Object.assign({},x,{id:0,cid:0}); }); return o; };
+  const n=x=>Object.assign({},x,{ua:0,cseq:0,mseq:0,n:[x.coils.length,x.bom.length,x.mled.length],coils:by(x.coils,c=>String(c.cno).trim()),bom:by(x.bom,b=>String(b.pn).trim()),mled:by(x.mled,uid)});
+  const eq=(a,b)=>{ if(a===b) return true; if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b)) return false;
+    const ka=Object.keys(a).filter(k=>a[k]!==undefined), kb=Object.keys(b).filter(k=>b[k]!==undefined); return ka.length===kb.length&&ka.every(k=>eq(a[k],b[k])); };
+  return eq(n(p),n(v));
+}
 async function pushRaw(silent){
   if(rawBusy)return; rawBusy=true;
   try{
@@ -11939,10 +11986,13 @@ async function pushRaw(silent){
       if(q.ok){ const j=await q.json(); const su=j[0]&&j[0].updated_at;
         if(su&&(!S.rawPullAt||new Date(su)>new Date(S.rawPullAt))){ await pullRaw(true); try{ autoBom(false); }catch(e){} } }
     }catch(e){ console.warn('pushRaw 사전 받기:',e.message); }
+    const body=rawPayload();
+    if(silent&&rawSame(body)){ rawDirty=false; return true; }   /* 바뀐 것이 없으면 올리지 않는다 (1.6MB) */
     const r=await fetch(SB_URL+'/rest/v1/kv_store?on_conflict=key',
       {method:'POST',headers:rawHdr('return=minimal,resolution=merge-duplicates'),
-       body:JSON.stringify([{key:RAW_KEY,value:rawPayload(),updated_at:nowIso()}])});
+       body:JSON.stringify([{key:RAW_KEY,value:body,updated_at:nowIso()}])});
     if(!r.ok)throw new Error('HTTP '+r.status);
+    RAW_SRV='';                                                 /* 방금 올렸으니 다음에는 다시 받아 견준다 */
     rawDirty=false;
     if(!silent)toast('원소재 자료를 공유 저장했습니다');
     return true;
@@ -11960,7 +12010,7 @@ function dedupCoils(){
     const ex=by.get(k);
     if(!ex){by.set(k,c);return;}
     const keep=String(c.ua||'')>String(ex.ua||'')?c:ex, drop=keep===c?ex:c;
-    S.mled.forEach(m=>{ if(m.cid===drop.id)m.cid=keep.id; });
+    S.mled.forEach(m=>{ if(m.cid===drop.id)m.cid=keep.id; }); dropX();
     by.set(k,keep); n++; });
   if(n){ const ids=new Set([...by.values()].map(c=>c.id)); S.coils=S.coils.filter(c=>!String(c.cno||'').trim()||ids.has(c.id)); }
   return n;
@@ -12037,7 +12087,7 @@ async function pullRaw(silent){
     const r=await fetch(SB_URL+'/rest/v1/kv_store?key=eq.'+RAW_KEY+'&select=value,updated_at',
       {headers:rawHdr()});
     if(!r.ok)throw new Error('HTTP '+r.status);
-    const j=await r.json();
+    RAW_SRV=await r.text(); const j=JSON.parse(RAW_SRV);
     if(!j.length)return {c:0,b:0,m:0,none:true};
     const g=mergeRaw(j[0].value);
     if(g.c||g.b||g.m||g.d){ S.coils.sort((a,b2)=>String(a.d||'').localeCompare(String(b2.d||''))||a.id-b2.id);
@@ -12115,7 +12165,7 @@ function eqFields(){
    · current_item_code + unit_per_qty(g/EA) → 원단위(BOM) 자동 등록
    · lot_no = 현재 물려 있는 코일 → 자동차감 시 그 코일을 최우선 배정
    · coil_weight, actual_qty 로 현장 예상잔량을 대조한다.                */
-const MEQ_TABLE='machine_status';
+const MEQ_TABLE='machine_status', Q_EQ=IQC_URL+'/rest/v1/'+MEQ_TABLE+'?select=*&order=machine_code.asc';
 const MEQ_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9tbmd0eWV3ZGFxcHBobnplYXRlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ4ODk4ODksImV4cCI6MjA5MDQ2NTg4OX0.Zxur3t02JHtOcXforCMSwO3i2mMaf5sViE0tXXUC0-s';
 let eqBusy=false;
 /* 코일이 현재 물려 있는 설비 */
@@ -12158,9 +12208,15 @@ async function syncRawMes(silent){
   const out={use:0,useKg:0,rcv:0,rcvAdd:0,upd:0,wait:0,mount:0,done:0,cleared:0};
   try{
     const H={apikey:SB_KEY,Authorization:'Bearer '+SB_KEY};
+    const Q={use:SB_URL+'/rest/v1/raw_use?select=use_key,use_date,machine_code,item_code,item_name,raw_item_code,heat_no,receipt_no,unit_per_qty,use_weight,shot_qty,normal_shot,abnormal_shot'
+        +'&use_date=gte.'+MES_FROM+'&order=use_date.asc,use_key.asc',
+      rcv:SB_URL+'/rest/v1/raw_receipt?select=receipt_no,seq,receipt_date,raw_item_code,item_spec,heat_no,weight,vendor_site_id,supplier,io_flag,updated_at,divide_flag,origin_net_weight'
+        +'&receipt_date=gte.2025-01-01&order=receipt_date.asc,receipt_no.asc,seq.asc',   /* 2025년 입고 코일이 이듬해 생산에 투입되므로 참고 범위를 넓힌다 */
+      inv:SB_URL+'/rest/v1/raw_inventory?select=receipt_no,receipt_seq,heat_no,stock_status,put_on_date,put_out_date,issue_date,unit_weight,use_weight,item_code,machine_code,shot_qty'
+        +'&order=put_on_date.asc,receipt_no.asc,receipt_seq.asc'};
+    Object.values(Q).forEach(q=>preSet('*'+q,fetchAll(q,H)));          /* 세 자료를 함께 부른다 */
     /* ① 실사용 이력 (추적 화면·월 사용량 표시용) */
-    const use=await fetchAll(SB_URL+'/rest/v1/raw_use?select=use_key,use_date,machine_code,item_code,item_name,raw_item_code,heat_no,receipt_no,unit_per_qty,use_weight,shot_qty,normal_shot,abnormal_shot'
-      +'&use_date=gte.'+MES_FROM+'&order=use_date.asc,use_key.asc',H);
+    const use=await fetchAll(Q.use,H);
     S.ru=use.filter(x=>x.use_date&&((+x.use_weight||0)>0||(+x.shot_qty||0)>0)).map(x=>({
       k:x.use_key,d:String(x.use_date).slice(0,10),mc:x.machine_code||'',pn:canonPn(String(x.item_code||'').trim()),nm:x.item_name||'',
       rc:x.raw_item_code||'',lot:String(x.heat_no||'').trim(),rno:String(x.receipt_no||'').trim(),
@@ -12178,8 +12234,7 @@ async function syncRawMes(silent){
     out.est=S.ru.filter(x=>x.est).length;
     out.use=S.ru.length; out.useKg=S.ru.reduce((a,x)=>a+x.kg,0);
     /* ② 입고 = 코일 1본 (입고번호+항번). LOT 이름은 업체가 재사용하므로 코일의 정체는 입고번호다 */
-    const rcv=await fetchAll(SB_URL+'/rest/v1/raw_receipt?select=receipt_no,seq,receipt_date,raw_item_code,item_spec,heat_no,weight,vendor_site_id,supplier,io_flag,updated_at,divide_flag,origin_net_weight'
-      +'&receipt_date=gte.2025-01-01&order=receipt_date.asc,receipt_no.asc,seq.asc',H);   /* 2025년 입고 코일이 이듬해 생산에 투입되므로 참고 범위를 넓힌다 */
+    const rcv=await fetchAll(Q.rcv,H);
     /* 삭제 지정 입고 — 업체 잘못 입력 등으로 '삭제'로 정한 입고. MES 에 남아 있어 동기화 때 다시 올라와도 코일로 만들지 않는다
        (kv tj_raw_block_v1 = {keys:{'입고번호|항번':{at,by,why,lot}}}) */
     let BLOCK={};
@@ -12197,8 +12252,7 @@ async function syncRawMes(silent){
         n:'MES 입고 '+rno+' — 재고 기준일('+MES_FROM+') 이전 입고분 (대장 외, 추적 참고)'});
     });
     /* ③ 투입 현황: 입고번호+항번별 상태(1 장착중 / 2 완료)·사용중량 */
-    const inv=await fetchAll(SB_URL+'/rest/v1/raw_inventory?select=receipt_no,receipt_seq,heat_no,stock_status,put_on_date,put_out_date,issue_date,unit_weight,use_weight,item_code,machine_code,shot_qty'
-      +'&order=put_on_date.asc,receipt_no.asc,receipt_seq.asc',H);
+    const inv=await fetchAll(Q.inv,H);
     const IV=new Map();
     /* 장착 이력 — MES 실사용이 빠진 날(2026-09-03~09-30 등)에도 [설비·LOT·장착~해제일]로 실제 물린 코일을 찾는다 */
     S.rinv=inv.filter(x=>x.receipt_no&&x.put_on_date).map(x=>({rno:String(x.receipt_no).trim(),lot:String(x.heat_no||'').trim(),
@@ -12343,7 +12397,7 @@ async function syncRawMes(silent){
 async function syncEq(silent){
   if(eqBusy)return; eqBusy=true;
   try{
-    const rows=await fetchAll(IQC_URL+'/rest/v1/'+MEQ_TABLE+'?select=*&order=machine_code.asc',
+    const rows=await fetchAll(Q_EQ,
       {apikey:MEQ_KEY,Authorization:'Bearer '+MEQ_KEY});
     S.eqRaw=rows.slice(0,3);   /* 컬럼 확인용 샘플 */
     /* 설비 이름표는 가동 여부와 상관없이 통째로 보관한다.
@@ -12414,7 +12468,7 @@ async function syncEq(silent){
     });
     if(bAdd||bUpd||cFix){
       S.bom.sort((a,b)=>a.pn.localeCompare(b.pn,'en',{numeric:true}));
-      save(); autoBom(false);
+      saveS(); autoBom(false);
     }
     S.eqLast=new Date().toISOString();
     render();
@@ -12702,9 +12756,10 @@ function fillBomSpec(){
    같은 마킹의 조정전표가 이미 있으면 다시 만들지 않는다(반복 실행 안전). */
 function dedupHeat(){
   let n=0,kgs=0;
+  const K=new Map(); S.coils.forEach(C=>{ const b=lotBase(C.cno), a=K.get(b); if(a)a.push(C); else K.set(b,[C]); });
   S.coils.forEach(P=>{
     if(!P.cno)return;
-    const kids=S.coils.filter(C=>C.id!==P.id&&C.cno!==P.cno&&lotBase(C.cno)===P.cno);
+    const kids=(K.get(P.cno)||[]).filter(C=>C.id!==P.id&&C.cno!==P.cno);
     kids.forEach(C=>{
       const mark='SPLIT|'+P.id+'|'+C.cno;
       if(S.mled.some(m=>m.mk===mark))return;
@@ -13401,7 +13456,7 @@ async function loadModelMap(){
   const m={};
   for(const k of [DF_KEY, IQC_KEY]){
     try{
-      const r=await fetch(DF_URL+'/rest/v1/model_item_map?select=model_name,item_code&limit=3000',
+      const r=await fget(Q_MAP,
         {headers:{apikey:k,Authorization:'Bearer '+k}});
       if(!r.ok) continue;
       (await r.json()).forEach(x=>{
@@ -13411,8 +13466,8 @@ async function loadModelMap(){
       break;
     }catch(e){}
   }
-  MODEL_MAP=m; MODEL_MAP_AT=Date.now();
   const n=Object.keys(m).length;
+  MODEL_MAP=m; MODEL_MAP_AT=n?Date.now():0;                 /* 못 받았으면 다음에 다시 받는다 */
   if(n) console.log('기종↔품번 매핑 '+n+'건 로드');
   return m;
 }
@@ -13420,6 +13475,9 @@ async function loadModelMap(){
    '1179T Outer' → OW-BDA-1179 / '1113AA Inner' → IW-BDA-1113 */
 function isSbcPn(pn){ return /^(IW|OW)[-\/]/i.test(String(pn||'')); }
 function sbcPn(m){
+  const c=itemX().sbc, k=String(m||''); let r=c.get(k); if(r===undefined){ r=sbcFind(k); c.set(k,r); } return r;
+}
+function sbcFind(m){
   const raw=String(m||'').trim(); if(!raw) return '';
   const hit=(S.items||[]).find(it=>{
     if(!isSbcPn(it.pn)) return false;          /* SBC(IW-/OW-/IW/OW-) 품목만 대상 */
@@ -13473,15 +13531,18 @@ function modelToPn(m){
   }
   return cp;
 }
+const INSP_OLD=Date.parse('2026-12-29T13:50:00+09:00');
 async function syncInsp(){
   if(S.inspOn===false) return {n:0,skip:[],off:true};
   try{ await loadModelMap(); }catch(e){ console.warn('기종 매핑:',e.message); }
+  /* 기종↔품번 연결표를 못 받은 채로 계산하면 검사불량이 다른 품번으로 붙는다 → 이번에는 건너뛰고 다음 동기화 때 반영 */
+  if(!Object.keys(MODEL_MAP||{}).length) throw new Error('기종↔품번 연결표를 받지 못했습니다');
   const cust=(S.inspCust===undefined?DEF_INSP_CUST:S.inspCust)
     .split(',').map(s=>s.trim()).filter(Boolean);
   if(!cust.length) return {n:0,skip:[]};
   const since=syncSince();
   const hd={apikey:DF_KEY,Authorization:'Bearer '+DF_KEY};
-  const all=await fetchAll(DF_URL+'/rest/v1/defect_history?select=*&order=id.asc',hd);
+  const all=await fetchAll(Q_DEF,hd);
   const agg={}, skip={}, seen=new Set();
   all.forEach(x=>{
     const cu=String(x.customer||x.inspect_line||'').trim();
@@ -13525,25 +13586,26 @@ async function syncInsp(){
       by_name:'검사실', updated_at:nowIso});
   });
   const sh={apikey:SB_KEY,Authorization:'Bearer '+SB_KEY,'Content-Type':'application/json'};
-  if(recs.length){
-    const w=await fetch(SB_URL+'/rest/v1/'+SB_TABLE+'?on_conflict=src_key',
+  const up=await ledChanged(recs);
+  if(up.length){
+    const w=await ledWrite('on_conflict=src_key',
       {method:'POST',headers:Object.assign({},sh,{Prefer:'return=minimal,resolution=merge-duplicates'}),
-       body:JSON.stringify(recs)});
+       body:JSON.stringify(up)});
     if(!w.ok) throw new Error('전표 등록 HTTP '+w.status);
   }
-  /* 불량관리에서 삭제·수정된 건 정리 */
-  const g=await fetch(SB_URL+'/rest/v1/'+SB_TABLE+'?select=src_key&led_date=gte.'+since
-    +'&src_key=like.'+encodeURIComponent('INSP*'),{headers:sh});
-  if(g.ok){
+  /* 불량관리에서 삭제·수정된 건 정리 — 서버 사본 전체에서 찾는다
+     (전에는 서버가 1,000줄까지만 돌려줘 그 뒤에 있는 옛 줄이 남았고, 품번 연결이 바뀐 검사불량이 두 번 빠졌다).
+     INSP_OLD 이전에 이미 남아 있던 옛 줄은 사용자 확인을 받은 뒤에 정리한다 */
+  if(all.length){
     const cur=new Set(recs.map(x=>x.src_key));
-    const stale=(await g.json()).map(x=>x.src_key).filter(k=>!cur.has(k));
+    const stale=(await ledSrv()).filter(r=>/^INSPQ?\|/.test(r.src_key)&&!cur.has(r.src_key)&&Date.parse(r.updated_at)>=INSP_OLD).map(r=>r.src_key);
     for(let i=0;i<stale.length;i+=40){
       const ch=stale.slice(i,i+40).map(k=>'"'+k+'"').join(',');
-      await fetch(SB_URL+'/rest/v1/'+SB_TABLE+'?src_key=in.('+encodeURIComponent(ch)+')',
+      await ledWrite('src_key=in.('+encodeURIComponent(ch)+')',
         {method:'DELETE',headers:Object.assign({},sh,{Prefer:'return=minimal'})});
     }
   }
-  S.inspSeen=[...seen].sort(); S.inspSkip=skip; S.inspAt=new Date().toISOString(); save();
+  S.inspSeen=[...seen].sort(); S.inspSkip=skip; S.inspAt=new Date().toISOString(); saveS();
   return {n:recs.length,skip:Object.keys(skip)};
 }
 
@@ -13557,26 +13619,86 @@ setInterval(()=>{const d=new Date();$('clk').textContent=d.getFullYear()+'-'+p2(
 function syncSince(){
   return '2020-01-01';   /* 상수 고정 — 기기별 품목 기초일 차이가 조회범위를 바꾸지 못하게 */
 }
-/* 5000건 초과분까지 모두 가져오는 페이지 조회 */
-/* Supabase(PostgREST)는 한 번에 최대 1,000행만 준다 — 5,000을 요청해도 1,000에서 잘리므로 1,000씩 끝까지 넘긴다.
-   (이 때문에 전표가 1~2월 1,000건까지만 들어오고 최근 이력이 통째로 빠져 있었다) */
+/* ═══ 함께 받기 ═══
+   서로 기다릴 필요가 없는 자료는 동기화를 시작할 때 한꺼번에 부르고(preSync), 쓰는 곳에서는 도착한 것을 꺼내 쓴다.
+   한 번 꺼내면 비우므로 그 다음에는 늘 새로 받는다. (전에는 40여 번을 하나씩 차례로 받아 열 때마다 오래 걸렸다) */
+const PRE=new Map();
+const preSet=(k,p)=>{ p.catch(()=>{}); PRE.set(k,p); };
+const fget=(u,o)=>{ const p=PRE.get(u); if(!p) return fetch(u,o); PRE.delete(u); return p; };
+/* 모두 가져오는 페이지 조회
+   Supabase(PostgREST)는 한 번에 최대 1,000행만 준다 → 첫 쪽에서 전체 건수를 알아낸 뒤 나머지 쪽을 한꺼번에 받는다.
+   받는 사이에 줄이 늘거나 줄면 쪽이 어긋나므로, 받은 줄 수가 건수와 다르면 다시 받는다. */
 async function fetchAll(url,hd,cap,onPage){
-  const out=[]; const step=1000; cap=cap||200000;
-  for(let off=0;off<cap;off+=step){
-    let j=null,err=null;
+  const pre=PRE.get('*'+url);
+  if(pre){ PRE.delete('*'+url); try{ return await pre; }catch(e){ console.warn('다시 받습니다:',e.message); } }
+  const step=1000; cap=cap||200000;
+  const page=async(off,cnt)=>{
+    let err=null;
     for(let t=0;t<3;t++){                                  /* 모바일 순간 끊김 3회 재시도 */
       try{
-        const r=await fetch(url+'&limit='+step+'&offset='+off,{headers:Object.assign({Range:off+'-'+(off+step-1),'Range-Unit':'items'},hd)});
+        const r=await fetch(url+'&limit='+step+'&offset='+off,{headers:Object.assign({Range:off+'-'+(off+step-1),'Range-Unit':'items'},cnt?{Prefer:'count=exact'}:{},hd),cache:'no-store'});
         if(!r.ok&&r.status!==206)throw new Error('HTTP '+r.status);
-        j=await r.json(); err=null; break;
+        const j=await r.json(); if(cnt)j.total=+String(r.headers.get('content-range')||'').split('/')[1]||0; return j;
       }catch(e){ err=e; await new Promise(rs=>setTimeout(rs,400*(t+1))); }
     }
-    if(err)throw err;
-    out.push(...j);
-    if(onPage)try{onPage(out.length);}catch(_){}
-    if(j.length<step)break;
+    throw err;
+  };
+  const tell=n=>{ if(onPage)try{onPage(n);}catch(_){} };
+  let out=[];
+  for(let k=0;k<3;k++){
+    out=await page(0,true); const n=Math.min(out.total,cap); let got=out.length; tell(got);
+    if(got<step||got>=cap) return out;
+    if(!n) break;                                          /* 건수를 알 수 없으면 아래에서 차례로 */
+    const offs=[]; for(let o=step;o<n;o+=step)offs.push(o);
+    const L=await Promise.all(offs.map(async o=>{ const j=await page(o); got+=j.length; tell(got); return j; }));
+    if(got===n) return out.concat(...L);
   }
+  while(out.length%step===0&&out.length<cap){ const j=await page(out.length); out=out.concat(j); tell(out.length); if(j.length<step)break; }
   return out;
+}
+/* ═══ 서버 전표 사본 ═══
+   동기화를 시작할 때 서버 전표를 함께 받아 두고
+   ① 올릴 전표(검사·출하·생산마감)를 서버와 견줘 다른 줄만 올린다 — 전에는 열 때마다 3,400줄을 통째로 다시 올렸다
+   ② 그 사이 이 화면이 전표를 쓴 것이 없으면 그대로 화면 자료로 쓰고, 쓴 것이 있으면 다시 받는다 */
+let LED_W=0, LED_C=null;                                   /* 이 화면이 전표를 쓴 횟수(시작·끝에 각각) · 사본 {w,p} */
+const ledPull=onPage=>(LED_C={w:LED_W,p:fetchAll(SB_URL+'/rest/v1/'+SB_TABLE
+  +'?select=*&led_date=gte.'+syncSince()+'&order=led_date.asc,src_key.asc',{apikey:SB_KEY,Authorization:'Bearer '+SB_KEY},0,onPage)}).p;
+async function ledSrv(){ if(LED_C)try{ return await LED_C.p; }catch(e){} return ledPull(); }   /* 못 받았으면 다시 */
+async function ledNow(onPage){
+  if(!LED_C||LED_C.w!==LED_W) ledPull(onPage).catch(()=>{});
+  let L=await ledSrv();
+  for(let k=0;k<3&&LED_C.w!==LED_W;k++) L=await ledPull(onPage);   /* 받는 사이에 이 화면이 전표를 썼으면 다시 */
+  return L;
+}
+function ledWrite(q,o){ LED_W++; const p=fetch(SB_URL+'/rest/v1/'+SB_TABLE+'?'+q,o), d=()=>{ LED_W++; }; p.then(d,d); return p; }
+/* 서버 규칙(stock_pn_alias)이 품번을 바꿔 저장하면 비고에 [품번 가 → 나] 가 붙는다 — 그것도 같은 줄로 본다 */
+function ledSame(r,x){
+  const t=v=>String(v==null?'':v);
+  return !!x&&['led_date','kind','party','lot','by_name'].every(k=>t(r[k])===t(x[k]))&&+r.qty===+x.qty
+    &&t(x.note)===(r.pn===x.pn?t(r.note):(t(r.note)+' [품번 '+r.pn+' → '+x.pn+']').trim());
+}
+async function ledChanged(recs){
+  let L; try{ L=await ledSrv(); }catch(e){ return recs; }  /* 사본을 못 받으면 예전처럼 모두 올린다 */
+  const m=L.m||(L.m=new Map(L.map(x=>[x.src_key,x])));
+  return recs.filter(r=>!ledSame(r,m.get(r.src_key)));
+}
+const kvUrl=k=>SB_URL+'/rest/v1/kv_store?key=eq.'+k+'&select=value';
+const Q_DEF=DF_URL+'/rest/v1/defect_history?select=*&order=id.asc',
+  Q_MAP=DF_URL+'/rest/v1/model_item_map?select=model_name,item_code&limit=3000',
+  Q_INS=IQC_URL+'/rest/v1/iqc_inspections?select=*&order=updated_at.desc,id.desc',
+  Q_CRT=IQC_URL+'/rest/v1/'+IQC_TABLE+'?select=*&order=created_at.desc,id.desc',
+  Q_SHP=IQC_URL+'/rest/v1/shipment_history?select=*&order=reg_date.asc,id.asc',
+  Q_MOV=IQC_URL+'/rest/v1/move_history_tj?select=*&process=eq.'+encodeURIComponent('출하')+'&order=move_date.asc,id.asc';
+/* 동기화 시작 — 아래 자료를 한꺼번에 부른다 (순서대로 처리하는 것은 그대로) */
+function preSync(){
+  PRE.clear();
+  const H=k=>({apikey:k,Authorization:'Bearer '+k}), one=(u,o)=>preSet(u,fetch(u,o)), all=(u,k)=>preSet('*'+u,fetchAll(u,H(k)));
+  one(kvUrl(CFG_KEY),{headers:cfgHdr()}); one(kvUrl(ITEM_DEL_KEY),{headers:itHeaders()}); one(kvUrl(CHK_KEY),{headers:itHeaders(),cache:'no-store'});
+  all(Q_ITEM,SB_KEY); ledPull().catch(()=>{});
+  if(!MODEL_MAP||Date.now()-MODEL_MAP_AT>=30*60000) one(Q_MAP,{headers:H(DF_KEY)});
+  if(S.inspOn!==false) all(Q_DEF,DF_KEY);
+  all(Q_INS,IQC_KEY); all(Q_CRT,IQC_KEY); all(Q_EQ,MEQ_KEY); one(kvUrl(ATC_KEY),{headers:itHeaders()});
+  all(Q_SHP,IQC_KEY); all(Q_MOV,IQC_KEY); all(closeQ(closeFrom()),IQC_KEY);
 }
 /* ═══════ 공용 설정 — 기기마다 달라 총괄표가 어긋나던 값들을 서버에 모아 둔다 ═══════
    · excl     제외 품번 (이 목록에 걸리면 품목·전표를 아예 걸러낸다)
@@ -13593,7 +13715,7 @@ function cfgHdr(pref){
 async function pullCfg(strict){
   if(cfgBusy)return null; cfgBusy=true;
   try{
-    const r=await fetch(SB_URL+'/rest/v1/kv_store?key=eq.'+CFG_KEY+'&select=value',{headers:cfgHdr()});
+    const r=await fget(kvUrl(CFG_KEY),{headers:cfgHdr()});
     if(!r.ok)throw new Error('공용설정 HTTP '+r.status);
     const j=await r.json();
     const v=(j&&j[0]&&j[0].value)||null;
@@ -13685,12 +13807,11 @@ function daysAgo(n){ const d=new Date(); d.setDate(d.getDate()-n);
    → 이력에 'MES 4,926 / 마감보정 -1,426' 이 남아 추적이 된다. */
 /* 최근 14일, 그리고 마감 중인 달(월초 1~10일은 전월)의 1일부터 — 그 달 생산이 모두 생산일보 기준이 되게 */
 function closeFrom(){ const m1=defYm()+'-01'; return daysAgo(CLOSE_DAYS)<m1?daysAgo(CLOSE_DAYS):m1; }
+const closeQ=(d1,sel)=>IQC_URL+'/rest/v1/production_close?select='+(sel||'*')+'&ymd=gte.'+d1+'&order=ymd.asc,machine_code.asc,item_code.asc';
 async function fetchClose(d1,sel){
-  const q=IQC_URL+'/rest/v1/production_close?select='+(sel||'*')+'&ymd=gte.'+d1+'&order=ymd.asc&limit=2000';
-  let r=await fetch(q,{headers:{apikey:IQC_KEY,Authorization:'Bearer '+IQC_KEY},cache:'no-store'});
-  if(r.status===401||r.status===403) r=await fetch(q,{headers:{apikey:DF_KEY,Authorization:'Bearer '+DF_KEY},cache:'no-store'});
-  if(!r.ok) throw new Error('HTTP '+r.status);
-  return r.json();
+  const q=closeQ(d1,sel);
+  try{ return await fetchAll(q,{apikey:IQC_KEY,Authorization:'Bearer '+IQC_KEY}); }
+  catch(e){ if(DF_KEY===IQC_KEY) throw e; return fetchAll(q,{apikey:DF_KEY,Authorization:'Bearer '+DF_KEY}); }
 }
 /* ═══ 생산마감 수정 감시 — MES 생산마감 화면에서 실적(양품)을 고치면 앱이 열려 있는 동안
    3분 안에 보정 전표를 다시 만들고 재고를 다시 받는다 (평소에는 가벼운 조회만) ═══ */
@@ -13719,14 +13840,9 @@ async function syncProdClose(){
   /* 보정량 = 생산일보 실제수량 − 장부에 실제로 들어간 MES 생산입고 (같은 날·같은 품번 합계)
      예전에는 생산마감 화면의 MES 수량(mes_qty)과의 차이(diff_qty)를 그대로 올렸는데,
      그 값이 장부 MES 전표(타발수)와 달라 10/1 1106 처럼 실제 19,750 이 3,730 으로 잡히기도 했다 */
-  const sh0={apikey:SB_KEY,Authorization:'Bearer '+SB_KEY};
-  let led;
-  try{
-    const r=await fetch(SB_URL+'/rest/v1/'+SB_TABLE+'?select=src_key,led_date,pn,kind,qty&led_date=gte.'+d1
-      +'&or=(src_key.like.MES%7C*,src_key.like.CLOSE%7C*)&limit=20000',{headers:sh0});
-    if(!r.ok) throw new Error('HTTP '+r.status);
-    led=await r.json();
-  }catch(e){ console.warn('생산마감 — 장부 MES 전표 확인 실패:',e.message); return 0; }
+  let led;                                          /* 사본에서 고른다 — 전에는 서버가 1,000줄에서 잘라 주어 월초(전월+당월)에 MES 전표가 빠질 수 있었다 */
+  try{ led=(await ledSrv()).filter(l=>String(l.led_date)>=d1&&/^(MES|CLOSE)\|/.test(l.src_key)); }
+  catch(e){ console.warn('생산마감 — 장부 MES 전표 확인 실패:',e.message); return 0; }
   /* 생산일보 실적 = 양품 — 그날 장부 순증(MES 생산입고 − MES 불량 + 보정)이 생산일보와 같아지게 MES 불량도 보정에 넣는다
      (예전: 보정 = 생산일보 − MES 생산입고 → 불량이 한 번 더 빠져 10/23 1106 15,750 이 15,575 로 잡혔다) */
   const mesQ={}, badQ={};
@@ -13774,16 +13890,17 @@ async function syncProdClose(){
     recs.push({src_key:sk,led_date:l.led_date,pn:l.pn,kind:'재고조정(+)',qty:0,party:sk.split('|')[2]||'',lot:'',
       note:'생산마감 보정 · 품번 표기 변경으로 정리됨',by_name:'생산마감',updated_at:nowIso()}); });
   if(miss.size) console.warn('생산마감 품목대장에 없는 품번:',[...miss].join(', '));
-  if(!recs.length) return 0;
+  const chg=await ledChanged(recs);
+  if(!chg.length) return 0;
 
   const sh={apikey:SB_KEY,Authorization:'Bearer '+SB_KEY,'Content-Type':'application/json'};
   let up=0;
-  for(let i=0;i<recs.length;i+=200){
-    const r=await fetch(SB_URL+'/rest/v1/'+SB_TABLE+'?on_conflict=src_key',
+  for(let i=0;i<chg.length;i+=200){
+    const r=await ledWrite('on_conflict=src_key',
       {method:'POST',headers:Object.assign({},sh,{Prefer:'return=minimal,resolution=merge-duplicates'}),
-       body:JSON.stringify(recs.slice(i,i+200))});
+       body:JSON.stringify(chg.slice(i,i+200))});
     if(!r.ok){ console.warn('생산마감 업로드 HTTP',r.status); break; }
-    up+=recs.slice(i,i+200).length;
+    up+=chg.slice(i,i+200).length;
   }
   return up;
 }
@@ -13807,12 +13924,12 @@ async function syncGenShip(){
 
   /* 이미 서버에 있는 것과 같은 src_key 라 중복되지 않는다 */
   const sh={apikey:SB_KEY,Authorization:'Bearer '+SB_KEY,'Content-Type':'application/json'};
-  const recs=use.map(x=>({src_key:x.src,led_date:x.d,pn:x.pn,kind:'출하',qty:x.q,
+  const recs=await ledChanged(use.map(x=>({src_key:x.src,led_date:x.d,pn:x.pn,kind:'출하',qty:x.q,
     party:x.p||'',lot:x.lot||'',note:(x.n||'출하(일반)').slice(0,200),
-    by_name:x.by||'출하일반',updated_at:nowIso()}));
+    by_name:x.by||'출하일반',updated_at:nowIso()})));
   let up=0;
   for(let i=0;i<recs.length;i+=200){
-    const r=await fetch(SB_URL+'/rest/v1/'+SB_TABLE+'?on_conflict=src_key',
+    const r=await ledWrite('on_conflict=src_key',
       {method:'POST',headers:Object.assign({},sh,{Prefer:'return=minimal,resolution=merge-duplicates'}),
        body:JSON.stringify(recs.slice(i,i+200))});
     if(!r.ok){ console.warn('출하(일반) 업로드 HTTP',r.status); break; }
@@ -13837,7 +13954,7 @@ async function pushManual(){
     note:(l.n||'').slice(0,200),by_name:l.by||S.user||'',updated_at:nowIso()}));
   for(let i=0;i<recs.length;i+=200){
     const ch=recs.slice(i,i+200);
-    const r=await fetch(SB_URL+'/rest/v1/'+SB_TABLE+'?on_conflict=src_key',
+    const r=await ledWrite('on_conflict=src_key',
       {method:'POST',headers:Object.assign({},sh,{Prefer:'return=minimal,resolution=merge-duplicates'}),
        body:JSON.stringify(ch.map(({_l,...o})=>o))});
     if(!r.ok)throw new Error('수기전표 공유 HTTP '+r.status);
@@ -13851,7 +13968,7 @@ async function delManual(src){
   if(!src||String(src).indexOf('MAN|')!==0)return;
   const sh={apikey:SB_KEY,Authorization:'Bearer '+SB_KEY,'Content-Type':'application/json'};
   try{
-    await fetch(SB_URL+'/rest/v1/'+SB_TABLE+'?src_key=eq.'+encodeURIComponent(src),
+    await ledWrite('src_key=eq.'+encodeURIComponent(src),
       {method:'DELETE',headers:Object.assign({},sh,{Prefer:'return=minimal'})});
   }catch(e){ console.warn('수기전표 삭제:',e.message); }
 }
@@ -13863,16 +13980,18 @@ async function syncMes(silent){
   let inspInfo=null;
   try{
     syncBar('🔄 서버 동기화 중… 설정·품목 수신');
+    preSync();
     await pullCfg(true);                       /* 실패 시 아래 catch → 빨간 배너 (완료 표시 없음) */
     await pullItems(true,true);
     await applyBxPatch();                      /* 박스단위 엑셀 기준 교정 → 서버 전파 */
     await applyPricePatch();                   /* 부강스프링 단가 (거래명세서 기준) → 서버 전파 */
   }catch(e){
+    PRE.clear(); LED_C=null;
     syncBar();
     syncBanner('서버 동기화 실패 — '+e.message);
     mesStat('MES 연결 안됨','#FF9E9E');
     if(!silent)toast('동기화 실패: '+e.message);
-    if(btn)btn.disabled=false; mesBusy=false;
+    if(btn)btn.disabled=false; mesBusy=false; if(SAVE_D) save();
     if(!S._retried){ S._retried=1; setTimeout(()=>syncMes(true),4000); }
     return {ok:false,err:e.message};
   }
@@ -13895,11 +14014,8 @@ async function syncMes(silent){
     /* 전체 누적: 기초일자 이후 전 기간 */
     mesStat('서버 전표 수신 중…','#F5C065');
     syncBar('🔄 서버 동기화 중… 화면을 끄지 말고 잠시 기다리세요');
-    const sinceIso=syncSince();
-    let rows=await fetchAll(SB_URL+'/rest/v1/'+SB_TABLE
-      +'?select=*&led_date=gte.'+sinceIso+'&order=led_date.asc,src_key.asc',
-      {apikey:SB_KEY,Authorization:'Bearer '+SB_KEY},0,
-      n=>syncBar('🔄 서버 동기화 중… 전표 '+nf(n)+'건 수신'));
+    let rows=await ledNow(n=>syncBar('🔄 서버 동기화 중… 전표 '+nf(n)+'건 수신'));
+    LED_C=null; PRE.clear();
     const rawN=rows.length;                    /* 제외패턴 적용 전 서버 원본 건수 */
     rows=rows.filter(x=>!isExcl(canonPn(x.pn)));
     const exclN=rawN-rows.length;
@@ -13918,7 +14034,8 @@ async function syncMes(silent){
         p:x.party||'',lot:x.lot||'',n:x.note||'',by:x.by_name||'MES',src:x.src_key,ua:x.updated_at||''}));
     S.led.push(...keepLocal);
     const add=Math.max(0,S.led.length-before),upd=0,del=Math.max(0,before-S.led.length);
-    S.led.forEach(o=>{ if(!S.items.some(i=>i.pn===o.pn))unk.add(o.pn); });
+    const pnSet=new Set(S.items.map(i=>i.pn));
+    S.led.forEach(o=>{ if(!pnSet.has(o.pn))unk.add(o.pn); });
     /* MES에만 있는 품번은 현장재고로 자동 등록 (박스단위는 품목대장에서 입력) */
     unk.forEach(pn=>{ if(DEL_PNS.has(pn))return;
       S.items.push({no:0,pn,nm:'',sp:'',un:'EA',bx:0,sf:0,bs:0,
@@ -13946,11 +14063,12 @@ async function syncMes(silent){
     mesWatchStart();                                     /* 그 사이 MES 동기화가 새로 돌면 90초 안에 반영 */
     return {ok:true,add,upd,del,rows:rows.length};
   }catch(e){
+    PRE.clear(); LED_C=null;
     mesStat('MES 연결 안됨','#FF9E9E');
     syncBar();
     syncBanner('서버 동기화 실패 — 화면 수치가 옛 값일 수 있습니다 ('+e.message+')');
     if(!silent)toast('MES 동기화 실패: '+e.message);
-    if(btn)btn.disabled=false; mesBusy=false;
+    if(btn)btn.disabled=false; mesBusy=false; if(SAVE_D) save();
     if(!S._retried){ S._retried=1; setTimeout(()=>syncMes(true),4000); }  /* 자동 1회 재시도 */
     return {ok:false,err:e.message};
   }
@@ -15274,14 +15392,14 @@ function extLed(it){ const x=extLedV(it); return x?x.heat+x.surf:null; }
 function extLedV(it){
   const b=CUT||mEnd(), p=it.base?'':it.pn; if(!p) return null;
   let n=0; const o={heat:0,surf:0};
-  S.led.forEach(r=>{ if(r.pn!==p||!EXT_K.includes(r.k)) return; n++; if(r.d>b) return; o[extVen(r.p)]+=r.k==='외주출고'?r.q:-r.q; });
+  ledRows(p).forEach(r=>{ if(r.pn!==p||!EXT_K.includes(r.k)) return; n++; if(r.d>b) return; o[extVen(r.p)]+=r.k==='외주출고'?r.q:-r.q; });
   return n?o:null;
 }
 /* 기종별 · 업체별 외주 잔량 {기종키:{m,heat,surf}} — 기종이 없는 전표는 키 '' */
 function extLedM(it){
   const b=CUT||mEnd(), p=it.base?'':it.pn; if(!p) return null;
   let n=0; const M={};
-  S.led.forEach(r=>{ if(r.pn!==p||!EXT_K.includes(r.k)) return; n++; if(r.d>b) return;
+  ledRows(p).forEach(r=>{ if(r.pn!==p||!EXT_K.includes(r.k)) return; n++; if(r.d>b) return;
     const m=extModel(r.n), k=extMKey(m), a=M[k]=M[k]||{m:m||'(기종 미지정)',heat:0,surf:0};
     a[extVen(r.p)]+=r.k==='외주출고'?r.q:-r.q; });
   return n?M:null;
@@ -15543,7 +15661,7 @@ function atcParse(g){
   return rows;
 }
 async function atcPull(){
-  try{ const r=await fetch(SB_URL+'/rest/v1/kv_store?key=eq.'+ATC_KEY+'&select=value',{headers:itHeaders()});
+  try{ const r=await fget(kvUrl(ATC_KEY),{headers:itHeaders()});
     if(!r.ok) return; const j=await r.json(), v=j&&j[0]&&j[0].value; if(v&&v.rows) ATC=v; }catch(e){}
 }
 /* 시트를 다시 읽는다 — 새로고침(동기화)·SBC 화면에서. 실패하면 서버에 남은 값을 그대로 쓴다 */
