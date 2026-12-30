@@ -3,7 +3,7 @@
 <html lang="ko"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
 
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>재고 입출고 현황 v9.10 | 태진다이텍</title>
+<title>재고 입출고 현황 v9.11 | 태진다이텍</title>
 <script src="https://kimsanggi85-del.github.io/Daily-Production-Report/app_who.js?v=1" data-app="재고현황"></script>
 <style>
 :root{
@@ -6195,7 +6195,7 @@ body.qp-on{overflow:hidden}
         <tr><td class="c">4</td><td class="l"><b>실사표 받기</b></td><td class="l"><b>[⬇ 실사표 받기]</b> → 코일No·재질·두께·폭·공급업체·보관위치·<b>전산 잔량(kg)</b> 엑셀. <b>실사 잔량(kg)</b> 칸에 적어 옵니다.</td></tr>
         <tr><td class="c">5</td><td class="l"><b>실사값 입력</b></td><td class="l">· <b>미개봉 코일</b>: <b>[있음]</b> → 전산 잔량 그대로 확인<br>
           · <b>사용중 코일</b>: 저울로 잰 <b>실제 kg</b> 입력<br>
-          · <b>코일이 없음</b>: <b>[없음]</b> (= 0kg, 전량 재고조정 −)<br>
+          · <b>코일이 없음</b>: <b>[없음]</b> (= 0kg, 전량 재고조정 −) — 그 달 월마감 표와 재고조사서 원자재에서도 빠집니다<br>
           · 다 확인했으면 <b>[✔ 나머지 전산값 그대로]</b>로 미입력분 일괄 확인 (실제로 본 코일만)<br>
           · 적어 온 엑셀은 <b>코일No, 실사kg</b> 두 칸으로 저장해 <b>[📥 실사값 올리기]</b></td></tr>
         <tr><td class="c">6</td><td class="l"><b>차이 확인</b></td><td class="l">행 색 — <span class="pos">초록 = 일치</span> · <span class="neg">빨강 = 과다/부족</span> · 흰색 = 미실사. 빨간 행은 코일번호·HEAT를 다시 확인합니다.</td></tr>
@@ -6205,7 +6205,7 @@ body.qp-on{overflow:hidden}
       <div class="hint">· <b>MES에 없는 코일</b>(잘못 등록·중복 입고)은 실사로 0 처리하지 말고 <b>MES에서 입고를 삭제</b>하세요. 다음 MES 동기화 때 웹앱에서도 같이 빠집니다(LOT 기록 정리).<br>
         · <b>MES에 있는데 실사표에 없는 코일</b>은 [원소재 ▸ 코일 목록] 상태 필터로 찾아보고, 그래도 없으면 MES 입고 등록을 확인합니다.<br>
         · 코일 잔량은 MES 투입 상태로 계산합니다 — <b>장착중 = 입고중량 − 사용중량</b>, <b>투입완료 = 0</b>(실사 조정분까지 함께 빠짐). 다 쓴 뒤 남은 조각은 [관리 도구 ▸ 소재 입출고 직접 입력]에서 <b>잔재반납</b>으로 등록하면 재고로 남습니다. 실사 차이가 반복되는 코일은 MES 장착·투입완료 처리가 빠졌는지 먼저 확인하세요.<br>
-        · 월말 원자재 마감(원소재 ▸ 📅 월마감)은 실사 조정 후 확정하세요.</div>
+        · 월말 원자재 마감(원소재 ▸ 📅 월마감)은 실사 조정 후 확정하세요. 월마감 표와 재고조사서는 다 쓰지 않은 코일을 입고중량으로 세고, 실사에서 <b>「없음」</b>으로 센 코일만 뺍니다(월초 1~10일에 센 것은 지난달 마감분).</div>
     </div>
 
     <div class="hs">
@@ -8433,15 +8433,38 @@ function remOf(c){
 }
 /* 원소재 기준일 — 지난달을 보면 그 달 말일 기준(마감 재고), 이번 달 이후는 지금 남은 양 */
 function rawAsOf(){ return ym<today().slice(0,7)?mEnd():''; }
-/* 날짜 D 기준 잔량 — MES 코일은 그날까지 투입완료(설비에서 내림)가 아니면 입고중량 그대로(재고조사서 원자재와 같은 규칙) */
+/* 날짜 D 기준 잔량 — MES 코일은 그날까지 투입완료(설비에서 내림)가 아니면 입고중량 그대로(재고조사서 원자재와 같은 규칙). 실사에서 없음으로 센 코일은 뺀다 */
 function remAt(c,D){
   if(!D) return remOf(c);
-  if(!c.d||c.d>D) return 0;
-  if(c.mes){ const done=c.mes.pout||(c.mes.st==='2'?c.mes.pon:''); return (c.mes.st==='2'&&done&&done<=D)?0:(+c.wt||0); }
+  if(!c.d||c.d>D||mesGone(c,D)) return 0;
+  const nr=noneRem(c,D); if(nr!=null) return nr;
+  if(c.mes) return +c.wt||0;
   let v=+c.wt||0;
   mledOf(c.id).forEach(m=>{ if(m.d<=D) v+=(mKindIO(m.k)==='I'?m.q:-m.q); });
   return Math.round(v*100)/100;
 }
+/* ── 실사에서 「없음」(0kg)으로 센 코일 — 월마감 표와 재고조사서 원자재에서도 뺀다 ──
+   월말 표는 다 쓰지 않은 MES 코일을 입고중량으로 센다. 실사에서 없다고 확인한 코일만 그 달 마감부터 재고가 아니다(덜 남은 코일은 지금처럼 입고중량).
+   월초(1~10일)에 센 것은 지난달 마감분(closeYm 과 같은 기준). 월말이 지나 실사하기 전에 설비에 걸어 쓴 기록이 있으면 월말에는 있던 코일이라 빼지 않는다
+   (ETC 는 빠뜨린 투입완료를 정리한 기록이라 보지 않는다). 2026년 12월 실사부터 — 그 전 달 표는 바뀌지 않는다 */
+const mesGone=(c,D)=>{ const d=c.mes&&c.mes.st==='2'?(c.mes.pout||c.mes.pon):''; return !!d&&d<=D; };
+const cntReal=m=>{ if(m.rl!=null) return +m.rl; const x=/→ 실사 ([\d,.]+)\)/.exec(m.n||''); return x?+x[1].replace(/,/g,''):null; };   /* rl = 실사값. 새로고침 전 화면에서 만든 전표는 비고에서 읽는다 */
+const cntLim=D=>{ const [y,m]=D.split('-').map(Number); return (m>11?(y+1)+'-01':y+'-'+p2(m+1))+'-10'; };
+const cntYm=d=>d.slice(8)<='10'?prevYm(d.slice(0,7)):d.slice(0,7);      /* 그 날짜의 실사가 들어가는 마감월 */
+/* 월말 D 에 없는 것으로 확인된 코일의 잔량(보통 0, 없음 뒤에 넣은 잔재반납 등은 남는다) — 그런 코일이 아니면 null */
+function noneRem(c,D){
+  if(!c.d||c.d>D||!mledOf(c.id).some(m=>m.cnt)) return null;
+  const at=m=>m.d+'|'+(m.ua||''), lim=cntLim(D);
+  const L=mledOf(c.id).filter(m=>!m.auto&&m.d<=lim).sort((x,y)=>at(x)<at(y)?-1:at(x)>at(y)?1:x.id-y.id);
+  let i=L.length-1; while(i>=0&&!L[i].cnt) i--;                          /* 마지막 실사 */
+  const m=L[i], r=m&&m.d>=ADJ_FROM?cntReal(m):null; if(r==null||r>0.05) return null;
+  if(m.d>D&&c.mes&&c.mes.mc!=='ETC'&&[c.mes.pon,c.mes.pout].some(x=>x&&x>D&&x<=m.d)) return null;
+  const v=L.slice(i+1).reduce((a,x)=>a+(mKindIO(x.k)==='I'?x.q:-x.q),0);
+  return Math.min(+c.wt||0,Math.max(0,Math.round(v*100)/100));
+}
+/* 전월 말 D1 ~ 그 달 말 D2 사이에 실사 「없음」으로 빠진 kg (월말 표에서 뺀 양) */
+function lostIn(c,D1,D2){ if(!c.d||c.d>D2||mesGone(c,D2)) return 0;
+  const r=noneRem(c,D2); return r==null||noneRem(c,D1)!=null?0:(+c.wt||0)-r; }
 function coilSt(c){
   if(c.st==='반품')return '반품';
   if(c.mes){ if(c.mes.st==='2')return '소진'; if(c.mes.st==='1')return '사용중'; return '대기'; }
@@ -8795,16 +8818,18 @@ function applyCoilCount(){
     S.coils.forEach(c=>{delete c.ct;});
     save(); render(); toast('전산과 차이가 없습니다 · 실사 완료로 기록했습니다'); if(goneTx)alert(goneTx); return;
   }
-  const plus=diff.filter(o=>o.gap>0), minus=diff.filter(o=>o.gap<0);
+  const plus=diff.filter(o=>o.gap>0), minus=diff.filter(o=>o.gap<0), nil=d0>=ADJ_FROM?diff.filter(o=>o.real<=0.05):[], cy=cntYm(d0), cm=+cy.slice(5);
+  const nilTx=nil.length?'\n\n「없음」으로 센 코일 '+nil.length+'본은 '+cm+'월 월마감 표와 재고조사서 원자재에서도 빠집니다.'
+    +(mcGet(cy)?'\n('+cm+'월은 이미 마감확정되어 재고조사서 숫자는 그대로입니다. 넣으려면 마감을 취소하고 다시 확정하세요)':''):'';
   if(!confirm('실사 결과 차이가 있는 코일 '+diff.length+'본에 재고조정 전표를 발행합니다.\n\n'
     +'  · 실사가 많음(+) '+plus.length+'본 / '+kg(plus.reduce((a,o)=>a+o.gap,0))+' kg\n'
     +'  · 실사가 적음(−) '+minus.length+'본 / '+kg(Math.abs(minus.reduce((a,o)=>a+o.gap,0)))+' kg\n\n'
     +diff.slice(0,8).map(o=>'  '+o.c.cno+' : 전산 '+kg(o.sys)+' → 실사 '+kg(o.real)+' ('+(o.gap>0?'+':'')+kg(o.gap)+')').join('\n')
-    +(diff.length>8?'\n  … 외 '+(diff.length-8)+'본':'')+(goneTx?'\n\n'+goneTx:'')+'\n\n발행할까요?'))return;
+    +(diff.length>8?'\n  … 외 '+(diff.length-8)+'본':'')+nilTx+(goneTx?'\n\n'+goneTx:'')+'\n\n발행할까요?'))return;
   diff.forEach(o=>{
     S.mled.push({id:S.mseq++,uid:ledUid('C'+d0.replace(/-/g,'')+'|'+o.c.cno),ua:nowIso(),d:d0,cid:o.c.id,cno:o.c.cno,
       k:o.gap>0?'재고조정(+)':'재고조정(-)',q:Math.abs(o.gap),pn:'',
-      n:'실사조정 (전산 '+kg(o.sys)+' → 실사 '+kg(o.real)+')',by,cnt:1});
+      n:'실사조정 (전산 '+kg(o.sys)+' → 실사 '+kg(o.real)+')',by,cnt:1,rl:o.real});
   rawDirty=true; schedRawPush();
   });
   S.coils.forEach(c=>{delete c.ct;});
@@ -10397,7 +10422,7 @@ function rawCloseData(y2,q){
   const y1=prevYm(y2), y0=prevYm(y1), td=today();
   const E=y=>{ const e=mEndOf(y); return e>td?td:e; }, a=y2+'-01';
   const live=mEndOf(y2)>td;                                    /* 기준월이 아직 안 끝났으면 오늘까지 */
-  const M=new Map();
+  const M=new Map(), lost=[];
   S.coils.forEach(c=>{
     if(c.st==='반품'||isOff(c)||!c.d) return;
     const sk=(+c.t||0)+'×'+Math.round(+c.w||0), sn=supNm(c.sup), k=sk+'|'+sn;
@@ -10405,21 +10430,22 @@ function rawCloseData(y2,q){
     if(!M.has(k)) M.set(k,{sk,sn,t:+c.t||0,w:+c.w||0,mt:new Set(),e0:0,e1:0,inq:0,e2:0});
     const o=M.get(k); if(c.mt) o.mt.add(c.mt);
     o.e0+=remAt(c,E(y0)); o.e1+=remAt(c,E(y1)); o.e2+=remAt(c,E(y2));
+    const lk=lostIn(c,E(y1),E(y2)); if(lk) lost.push({c,kg:lk});
     if(c.d>=a&&c.d<=E(y2)) o.inq+=(+c.wt||0);
   });
   const R=[...M.values()].filter(o=>o.e0>0.5||o.e1>0.5||o.e2>0.5||o.inq>0.5)
     .map(o=>Object.assign(o,{used:o.e1+o.inq-o.e2})).sort((x,y)=>x.t-y.t||x.w-y.w||y.e2-x.e2);
-  return {R,y0,y1,y2,live,td,E};
+  return {R,y0,y1,y2,live,td,E,lost,lostTx:lost.length?'실사에서 없음으로 센 코일 '+lost.length+'본 '+kg(lost.reduce((s,o)=>s+o.kg,0))+'kg':''};
 }
 /* 원소재 월마감 엑셀(.xlsx) — 화면 표 그대로 (규격 소계·합계 포함, 투입·소계·합계는 수식) */
 function exportRawClose(){
-  const {R,y0,y1,y2,live,td,E}=rawCloseData(ym,'');
+  const {R,y0,y1,y2,live,td,E,lostTx}=rawCloseData(ym,'');
   if(!R.length){ toast('내보낼 원소재 월마감 자료가 없습니다'); return; }
   const mm=y=>(+y.slice(5))+'월', sh=xSheet(mm(y2)+' 원소재 마감');
   sh.cols=[14,16,16,13,13,13,13,13];
   sh.set(0,0,`원 소 재  월 마 감  (${y2.slice(0,4)}年 ${y2.slice(5)}月)`,XS.tt); sh.merge(0,0,0,4,XS.tt); sh.ht[0]=30;
   sh.set(1,0,'■기준 : '+mm(y2)+' '+(live?'진행중 ('+td+' 까지)':'마감 ('+E(y2)+')')+' · 이월 = '+mm(y1)+' 말('+E(y1)+') 재고 · 출력 '+td,XS.meta);
-  sh.set(2,0,'■말일 재고 = 그날까지 입고됐고 투입완료되지 않은 코일(장착중은 입고중량) · 사급 제외 · 규격은 두께×폭(등급 무시) · 당월투입 = 이월 + 입고 − 말일',XS.meta);
+  sh.set(2,0,'■말일 재고 = 그날까지 입고됐고 투입완료되지 않은 코일(장착중은 입고중량) · 사급 제외 · 규격은 두께×폭(등급 무시) · 당월투입 = 이월 + 입고 − 말일'+(lostTx?' · '+lostTx+'은 말일에서 빼고 투입에 포함':''),XS.meta);
   const H=3;
   const bySup=rcBy()==='sup', gk=o=>bySup?o.sn:o.sk;
   if(bySup) R.sort((x,y)=>x.sn.localeCompare(y.sn,'ko')||x.t-y.t||x.w-y.w);
@@ -10832,13 +10858,15 @@ function rRaw(){
 
   else if(RV==='close'){
     /* 월마감 — 기준월과 그 앞 두 달의 말일 재고, 기준월 수불(이월·입고·투입·말일). 규격(두께×폭, 등급 무시) × 업체 */
-    const {R,y0,y1,y2,live,td}=rawCloseData(ym,q);
+    const {R,y0,y1,y2,live,td,lost,lostTx}=rawCloseData(ym,q);
     const mm=y=>(+y.slice(5))+'월';
-    $('gt-raw').innerHTML='원소재 월마감 · <b>'+mm(y2)+'</b> '+(live?'(진행중 · '+td+' 까지)':'마감')+' · 이월 = '+mm(y1)+' 말 재고 · 규격 '+new Set(R.map(o=>o.sk)).size+'종'
+    $('gt-raw').innerHTML='원소재 월마감 · <b>'+mm(y2)+'</b> '+(live?'(진행중 · '+td+' 까지)':'마감')+' · 이월 = '+mm(y1)+' 말 재고 · 규격 '+new Set(R.map(o=>o.sk)).size+'종'+(lost.length?' · <b style="color:#B3261E">실사 없음 '+lost.length+'본 '+kg(lost.reduce((a,o)=>a+o.kg,0))+'kg 제외</b>':'')
       +' &nbsp;<span class="seg" style="display:inline-flex;gap:0">'+[['sup','업체별'],['spec','규격별']].map(([k,t])=>'<button class="btn" style="padding:2px 9px;font-size:11px;'+(rcBy()===k?'background:#1E2A36;color:#fff;border-color:#1E2A36;font-weight:800':'')+'" onclick="S.rcBy=\''+k+'\';save();rRaw()">'+t+'</button>').join('')+'</span>'
       +' <button class="btn" style="padding:2px 9px;font-size:11px" onclick="exportRawClose()">📗 엑셀</button>';
     $('rawHint').innerHTML='· 말일 재고 = 그날까지 입고됐고 <b>투입완료(설비에서 내림)되지 않은 코일</b> — 장착중은 입고중량 그대로 (재고조사서 ②원자재재고와 같은 규칙)<br>'
-      +'· 당월투입 = 이월 + 당월입고 − 당월 말 재고 · 규격은 두께×폭 기준(소재 등급 무시) · 사급 소재 제외 · 다른 달을 보려면 상단 <b>기준월</b>을 바꾸세요';
+      +'· 당월투입 = 이월 + 당월입고 − 당월 말 재고 · 규격은 두께×폭 기준(소재 등급 무시) · 사급 소재 제외 · 다른 달을 보려면 상단 <b>기준월</b>을 바꾸세요<br>'
+      +'· 실사에서 <b>「없음」(0kg)</b>으로 센 코일은 말일 재고에서 뺍니다 (2026년 12월 실사부터 · 월초 1~10일에 센 것은 지난달 마감분)'
+      +(lost.length?'<br><b class="neg">· '+lostTx+'은 '+mm(y2)+' 말 재고에서 빼고 투입에 넣었습니다</b> — '+lost.slice(0,12).map(o=>esc(o.c.cno)+' '+kg(o.kg)).join(' · ')+(lost.length>12?' 외 '+(lost.length-12)+'본':''):'');
     const n=v=>Math.abs(v)<0.5?'<span style="color:#C3CBD3">-</span>':kg(v);
     const sum=a=>({e0:a.reduce((s,o)=>s+o.e0,0),e1:a.reduce((s,o)=>s+o.e1,0),inq:a.reduce((s,o)=>s+o.inq,0),used:a.reduce((s,o)=>s+o.used,0),e2:a.reduce((s,o)=>s+o.e2,0)});
     const cells=o=>`<td>${n(o.e0)}</td><td style="font-weight:700">${n(o.e1)}</td><td class="pos">${n(o.inq)}</td><td class="neg">${n(o.used)}</td><td style="font-weight:800">${n(o.e2)}</td>`;
@@ -10950,7 +10978,7 @@ function rRaw(){
       +(nGap?' · <b style="color:#B3261E">차이 '+nGap+'본</b>':'')
       +' · 미입력 '+(R.length-done)+'본';
     $('rawHint').innerHTML='· <b>미개봉 코일</b>은 [있음]만 누르면 전산 잔량 그대로 확인됩니다. <b>사용중 코일</b>만 실제 무게를 재서 넣으세요.<br>'
-      +'· 코일이 <b>없으면 0</b>을 넣으세요. 전량 재고조정(−)으로 처리됩니다.<br>'
+      +'· 코일이 <b>없으면 0</b>을 넣으세요. 전량 재고조정(−)으로 처리되고, 월마감 표와 재고조사서 원자재에서도 빠집니다.<br>'
       +'· 다 넣은 뒤 <b>[✅ 조정전표 발행]</b>을 누르면 전산과 다른 코일만 재고조정 전표가 만들어집니다.<br>'
       +'· 현장에 들고 나가려면 <b>[⬇ 실사표 받기]</b>로 엑셀을 받아 <b>실사 잔량(kg)</b> 칸을 채워 저장한 뒤, 그 파일 그대로 <b>[📥 실사값 올리기]</b>로 올리세요 (.xls·.xlsx·.csv). 올리기만으로는 재고가 바뀌지 않고, 확인 후 <b>[✅ 조정전표 발행]</b>을 눌러야 재고조정이 됩니다.';
     if(MC){
@@ -11221,6 +11249,8 @@ function saveMio(){
     if(t.auto){ toast('자동 차감 전표는 고칠 수 없습니다 — 재고조정(+/−) 전표를 새로 등록하세요'); return; }   /* 고치면 자동 차감이 다시 생겨 두 번 빠졌다 */
     if(!t.uid&&!t.mk)t.uid=ledKey(t);          /* 번호가 없던 옛 전표 — 고치기 전 내용을 번호로 (다른 PC 의 같은 전표와 짝이 맞게) */
     if(t.cid!==c.id&&c.mes)o.po=usedDay(c);
+    if(t.cnt&&cntReal(t)!=null){ const sg=m=>mKindIO(m.k)==='I'?+m.q:-m.q;                    /* 실사 전표의 수량을 고치면 실사값도 그만큼 */
+      o.rl=Math.max(0,Math.round((cntReal(t)+sg(o)-sg(t))*100)/100); }
     Object.assign(t,o); touchLed(t);
   }else{const nm2=Object.assign({id:S.mseq++,uid:'M'+Date.now()+Math.random().toString(36).slice(2,6)},o,c.mes?{po:usedDay(c)}:{});      /* po = 넣을 때 이미 다 쓴 코일이면 그 완료일 */
     S.mled.push(nm2); touchLed(nm2);}
@@ -14848,10 +14878,9 @@ function rawAt(pn,D){
   const by={}; let kg=0;
   (S.coils||[]).forEach(c=>{
     if(!c.mes||c.st==='반품'||!c.d||c.d>D||RAW_SKIP.test(c.sup||'')) return;
-    if(!m.sp.includes(coilSpec(c))) return;
-    const done=c.mes.pout||(c.mes.st==='2'?c.mes.pon:'');
-    if(c.mes.st==='2'&&done&&done<=D) return;
-    const w=+c.wt||0; kg+=w; const s=String(c.sup||'미상').replace(/스틸|산업|테크|스테인레스/g,'');
+    if(!m.sp.includes(coilSpec(c))||mesGone(c,D)) return;
+    const nr=noneRem(c,D), w=nr==null?+c.wt||0:nr; if(nr===0) return;       /* 실사에서 없음 */
+    kg+=w; const s=String(c.sup||'미상').replace(/스틸|산업|테크|스테인레스/g,'');
     by[s]=(by[s]||0)+w;
   });
   kg=Math.round(kg);
@@ -14864,17 +14893,20 @@ function rawFlow(pn,y){
   const m=RAW_MAP[pn]; if(!m) return null;
   const [Y,M]=y.split('-').map(Number), a=y+'-01', e=y+'-'+p2(new Date(Y,M,0).getDate());
   const pe=dayBefore(a), pmc=mcGet(prevYm(y)), pr=pmc&&pmc.raw?pmc.raw[pn]:undefined;
-  let open=0,inq=0,used=0,close=0;
+  let open=0,inq=0,used=0,close=0,lost=0;
   (S.coils||[]).forEach(c=>{
     if(!c.mes||c.st==='반품'||!c.d||RAW_SKIP.test(c.sup||'')||!m.sp.includes(coilSpec(c))) return;
-    const w=+c.wt||0, done=c.mes.pout||(c.mes.st==='2'?c.mes.pon:''), gone=D=>c.mes.st==='2'&&done&&done<=D;
+    const w=+c.wt||0, done=c.mes.pout||(c.mes.st==='2'?c.mes.pon:''), gone=D=>mesGone(c,D), np=noneRem(c,pe), ne=noneRem(c,e);
+    if(np!=null||ne!=null){                                       /* 실사에서 없음 — 말일에서 빼고 그만큼 투입에 넣는다 */
+      const A=c.d<=pe&&!gone(pe)?(np==null?w:np):0, I=c.d>=a&&c.d<=e?w:0, Z=c.d<=e&&!gone(e)?(ne==null?w:ne):0;
+      open+=A; inq+=I; used+=A+I-Z; close+=Z; lost+=lostIn(c,pe,e); return; }
     if(c.d<=pe&&!gone(pe)) open+=w;
     if(c.d>=a&&c.d<=e) inq+=w;
     if(c.mes.st==='2'&&done>=a&&done<=e&&c.d<=e) used+=w;
     if(c.d<=e&&!gone(e)) close+=w;
   });
   const R=Math.round, prev=pmc?(pr?pr[0]:0):null;
-  return {pn,sp:m.sp.join('·'),prev,adj:prev==null?0:R(open)-prev,open:R(open),inq:R(inq),used:R(used),close:R(close)};
+  return {pn,sp:m.sp.join('·'),prev,adj:prev==null?0:R(open)-prev,open:R(open),inq:R(inq),used:R(used),close:R(close),lost:R(lost)};
 }
 function rawSnap(y){
   const [Y,M]=y.split('-').map(Number), D=y+'-'+p2(new Date(Y,M,0).getDate()), o={};
@@ -14898,7 +14930,8 @@ function matOwners(){
   (S.ru||[]).forEach(r=>{ const sp=parseMatCode(r.rc); if(sp.t&&sp.w) add(gradeOfS(r.rc)+' '+sp.t+'×'+sp.w,r.pn); });
   return M;
 }
-/* 고객사 원자재 규격별 표 — [소재키, 업체, 전월말, 당월입고, 당월투입, 당월말] (진행 중인 달은 오늘까지) */
+/* 고객사 원자재 규격별 표 — [소재키, 업체, 전월말, 당월입고, 당월투입, 당월말(, 투입에 든 실사 없음)] (진행 중인 달은 오늘까지) */
+const lostNt=v=>v?'당월투입 중 '+nf(Math.round(v))+'kg은 실사에서 없음으로 센 코일입니다':'';
 function matTable(cu,y){
   const own=matOwners(), td=today(), [Y,M]=y.split('-').map(Number);
   const e0=y+'-'+p2(new Date(Y,M,0).getDate()), e=e0>td?td:e0, a=y+'-01', pe=dayBefore(a);
@@ -14910,6 +14943,7 @@ function matTable(cu,y){
     if(!G.has(gk)) G.set(gk,[k,sn,0,0,0,0]);
     const g=G.get(gk), w=+c.wt||0;
     g[2]+=remAt(c,pe); if(c.d>=a&&c.d<=e) g[3]+=w; g[5]+=remAt(c,e);
+    const lk=lostIn(c,pe,e); if(lk) g[6]=(g[6]||0)+lk;                      /* 실사에서 없음 */
   });
   const sk=k=>{ const m=k.match(/^(\S+) ([\d.]+)×(\d+)/)||[]; return [m[1]||'',+m[2]||0,+m[3]||0]; };
   return [...G.values()].map(g=>{ g[4]=g[2]+g[3]-g[5]; return g.map((v,i)=>i>1?Math.round(v):v); })
@@ -16306,12 +16340,12 @@ function _printMonthReport(D){
   const matHtml=g=>{
     const T=g.mat; if(!T||!T.length) return '';
     const mm=(+String(D.y).slice(5))+'월', pm2=(+String(D.pm).slice(5))+'월', c=v=>`<td class="r">${v?nf(v):'-'}</td>`;
-    const sm=i=>T.reduce((s,g2)=>s+g2[i],0), am=T.reduce((s,g2)=>s+g2[5]*matPrice(g2[0]),0);
+    const sm=i=>T.reduce((s,g2)=>s+g2[i],0), sm2=i=>T.reduce((s,g2)=>s+(g2[i]||0),0), am=T.reduce((s,g2)=>s+g2[5]*matPrice(g2[0]),0);
     return `<div class="ext"><div class="et">■원자재재고 (규격별, kg) — 등급·두께×폭 · MES 코일 기준(투입완료 전은 입고중량, 사급 제외) · 공용 규격 포함</div>
       <table class="xt rf"><thead><tr><th>소재 · 규격</th><th>업체</th><th>${pm2} 말</th><th>${mm} 입고</th><th>${mm} 투입</th><th>${mm} 말</th><th>단가<br>(원/kg)</th><th>금액</th></tr></thead><tbody>
       ${T.map(g2=>`<tr><td class="pn">${esc(g2[0])}</td><td class="c">${esc(g2[1])}</td>${c(g2[2])}${c(g2[3])}${c(g2[4])}<td class="r b">${nf(g2[5])}</td>${c(matPrice(g2[0]))}${c(g2[5]*matPrice(g2[0]))}</tr>`).join('')}</tbody>
       <tfoot><tr><td colspan="2" class="c b">합 계</td>${c(sm(2))}${c(sm(3))}${c(sm(4))}<td class="r b">${nf(sm(5))}</td><td></td>${c(am)}</tr></tfoot></table>
-      ${am?'':'<div class="es">kg 단가가 아직 등록되지 않아 금액은 비어 있습니다 (수량만 ②원자재재고에 반영)</div>'}</div>`;
+      ${lostNt(sm2(6))?'<div class="es">'+lostNt(sm2(6))+'</div>':''}${am?'':'<div class="es">kg 단가가 아직 등록되지 않아 금액은 비어 있습니다 (수량만 ②원자재재고에 반영)</div>'}</div>`;
   };
   const flowHtml=g=>{
     const F=g.flow||[]; if(!F.length) return '';
@@ -16321,7 +16355,7 @@ function _printMonthReport(D){
       <table class="xt rf"><thead><tr><th>품 번</th><th>소재(두께×폭)</th><th>전월이월<br>(전월 마감)</th><th>이월조정<br>(실물 차이)</th><th>당월입고</th><th>당월투입</th><th>당월말재고</th>${fx?'<th>마감확정</th>':''}</tr></thead><tbody>
       ${F.map(f=>`<tr><td class="pn">${esc(f.pn)}</td><td class="c">${esc(f.sp)}</td>${c(f.prev==null?f.open:f.prev)}<td class="r${f.adj?' b':''}">${f.adj?(f.adj>0?'+':'')+nf(f.adj):'-'}</td>${c(f.inq)}${c(f.used)}<td class="r b">${nf(f.close)}</td>${fx?c(f.fix):''}</tr>`).join('')}</tbody>
       <tfoot><tr><td colspan="2" class="c b">합 계</td>${c(F.reduce((s,f)=>s+(f.prev==null?f.open:f.prev),0))}<td class="r b">${sm('adj')?(sm('adj')>0?'+':'')+nf(sm('adj')):'-'}</td>${c(sm('inq'))}${c(sm('used'))}<td class="r b">${nf(sm('close'))}</td>${fx?c(sm('fix')):''}</tr></tfoot></table>
-      ${F.some(f=>f.prev==null)?'<div class="es">전월 마감 확정 원자재 값이 없는 품목은 실물(MES) 이월 그대로 — 이월조정 없음</div>':''}
+      ${lostNt(sm('lost'))?'<div class="es">'+lostNt(sm('lost'))+'</div>':''}${F.some(f=>f.prev==null)?'<div class="es">전월 마감 확정 원자재 값이 없는 품목은 실물(MES) 이월 그대로 — 이월조정 없음</div>':''}
       ${fx?'<div class="es">마감확정: 이 달 재고조사서 ②원자재재고에 쓰인 확정 값</div>':''}</div>`;
   };
   groups.forEach(g=>{ const {cu,rows}=g;
@@ -16640,6 +16674,7 @@ function mrXlsx(D){
       sh.set(r,0,'합 계',XS.tL); sh.merge(r,0,r,4,XS.tL);
       [[5,2],[6,3],[7,4],[8,5]].forEach(([ci,ix])=>sh.set(r,ci,XT.reduce((s,g2)=>s+g2[ix],0),XS.tN,`SUM(${xCol(ci)}${a0+1}:${xCol(ci)}${r})`));
       sh.set(r,10,XT.reduce((s,g2)=>s+g2[5]*matPrice(g2[0]),0),XS.tN,`SUM(K${a0+1}:K${r})`);
+      const nt=lostNt(XT.reduce((s,g2)=>s+(g2[6]||0),0)); if(nt) sh.set(++r,0,'· '+nt,XS.meta);
       r2=r+2; }
     /* 원자재 수불 (kg) */
     if(XF.length){ let r=r2; const fx=XF.some(f=>f.fix!=null);
@@ -16651,7 +16686,9 @@ function mrXlsx(D){
         sh.set(r,5,f.prev==null?f.open:f.prev,XS.n); sh.set(r,6,f.adj,XS.n); sh.set(r,7,f.inq,XS.n); sh.set(r,8,f.used,XS.n);
         sh.set(r,9,f.close,XS.tN,`F${r+1}+G${r+1}+H${r+1}-I${r+1}`); if(fx) sh.set(r,10,f.fix==null?'':f.fix,XS.n); r++; });
       sh.set(r,0,'합 계',XS.tL); sh.merge(r,0,r,4,XS.tL);
-      [5,6,7,8,9].concat(fx?[10]:[]).forEach(ci=>sh.set(r,ci,0,XS.tN,`SUM(${xCol(ci)}${a0+1}:${xCol(ci)}${r})`));
+      const fv=[f=>f.prev==null?f.open:f.prev,f=>f.adj,f=>f.inq,f=>f.used,f=>f.close,f=>f.fix||0];
+      [5,6,7,8,9].concat(fx?[10]:[]).forEach(ci=>sh.set(r,ci,XF.reduce((s,f)=>s+fv[ci-5](f),0),XS.tN,`SUM(${xCol(ci)}${a0+1}:${xCol(ci)}${r})`));
+      const nt=lostNt(XF.reduce((s,f)=>s+(f.lost||0),0)); if(nt) sh.set(++r,0,'· '+nt,XS.meta);
       r2=r+2; }
     /* 외주가공재고 — 재고합계 아래에 수량만 (금액 미포함) */
     if(D.ext&&XM.length){
