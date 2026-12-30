@@ -3,7 +3,7 @@
 <html lang="ko"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
 
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>재고 입출고 현황 v9.6 | 태진다이텍</title>
+<title>재고 입출고 현황 v9.7 | 태진다이텍</title>
 <script src="https://kimsanggi85-del.github.io/Daily-Production-Report/app_who.js?v=1" data-app="재고현황"></script>
 <style>
 :root{
@@ -6036,7 +6036,8 @@ body.qp-on{overflow:hidden}
           그래도 없으면 장착 코일 LOT → 같은 HEAT 코일 순으로 유추합니다.<br>
         · <b>🔍 MES 필드 확인</b>을 누르면 machine_status 의 실제 컬럼과 첫 행 값이 표시됩니다.
           폭이 인식되지 않으면 여기서 컬럼명을 확인해 알려주세요.<br>
-          직접 등록한 원단위는 덮어쓰지 않습니다(출처 열에 [MES]/[수기] 표시).<br>
+          직접 등록한 원단위는 덮어쓰지 않습니다(출처 열에 [MES]/[수기] 표시).
+          MES 품번도 재질·두께·폭을 손으로 고치면 🔒 표시가 붙고, MES 값으로 바뀌지 않으며 모든 PC·휴대폰이 같은 값을 씁니다.<br>
         · 설비에 현재 물려 있는 코일은 코일대장 <b>장착설비</b> 열에 표시되고, 자동차감 때 <b>그 코일이 최우선</b>으로
           배정됩니다(선입선출보다 우선). 실제 투입 코일과 원장이 어긋나지 않습니다.<br>
         · <b>원소재 기초일자</b>는 코일을 가져오는 시작일이자 <b>자동차감 대상 생산입고 전표의 시작일</b>입니다.
@@ -6535,7 +6536,8 @@ body.qp-on{overflow:hidden}
       · <b>재질·두께·폭이 코일과 맞아야 차감</b>됩니다. SUS304와 STS304는 같은 것으로 인식하며,
         두께 ±0.03mm / 폭 ±1mm 오차는 허용합니다. <b>폭을 비우면 폭 무관</b>으로 배정합니다.</div>
     <div class="hint" id="bMatch" style="margin-bottom:8px"></div>
-    <div class="fld"><label>비고 (금형/피치/열수)</label><input id="bN" style="font-family:var(--sans)"></div>
+    <div class="fld"><label>비고 (금형/피치/열수)<span id="bFix" style="display:none;font-weight:400;color:#1F5FA8"> &nbsp;🔒 손으로 넣은 규격 (MES 값으로 안 바뀜) ·
+      <a href="javascript:void(0)" onclick="specFree()" style="color:#B3261E;font-weight:700">자동으로 되돌리기</a></span></label><input id="bN" style="font-family:var(--sans)"></div>
     <div class="act">
       <button class="btn k" onclick="saveBom()">저장</button>
       <button class="btn r" id="bDel" onclick="delBom()">삭제</button>
@@ -8855,7 +8857,7 @@ function cuPreview(){
 }
 function saveCust(){
   S.custRule=$('custTxt').value.split('\n').map(x=>x.trim()).filter(Boolean).join('\n');
-  save(); rawDirty=true; schedRawPush(); render(); closeAll();
+  rawMark('custRule'); save(); render(); closeAll();
   toast('고객사 판정 규칙을 저장했습니다');
 }
 
@@ -10171,7 +10173,7 @@ function freeAdd(v){
 }
 function saveFree(){
   S.freeMat=$('freeTxt').value.split(',').map(x=>x.trim()).filter(Boolean).join(',');
-  save(); rawDirty=true; schedRawPush(); autoBom(false); render(); closeAll();
+  rawMark('freeMat'); save(); autoBom(false); render(); closeAll();
   const n=S.coils.filter(isFree).length;
   toast('사급 소재 '+n+'본을 재고에서 제외했습니다');
 }
@@ -10229,7 +10231,7 @@ function saveSupAlias(){
     if(supKey(raw)===supKey(to))return;
     A[raw]=to;
   });
-  S.supAlias=A; save(); rawDirty=true; schedRawPush(); render(); closeAll();
+  S.supAlias=A; rawMark('supAlias'); save(); render(); closeAll();
   const n2=Object.keys(A).length;
   toast(n2?n2+'개 업체명을 통합했습니다':'통합 설정을 지웠습니다');
 }
@@ -11099,7 +11101,7 @@ function rRaw(){
          <td>${(+b2.uw*1000).toFixed(1)}</td>
          <td style="font-weight:700">${(+b2.uw||0).toFixed(4)}</td>
          <td class="c" style="font-family:var(--sans);font-size:10px">${b2.src==='MES'
-            ?'<span style="background:#E3EDF7;color:#1F5FA8;padding:1px 6px;border-radius:8px">MES</span>':'수기'}</td>
+            ?'<span style="background:#E3EDF7;color:#1F5FA8;padding:1px 6px;border-radius:8px">MES</span>'+(specH(b2)?'<span title="손으로 넣은 규격 — MES 값으로 바뀌지 않습니다"> 🔒</span>':''):'수기'}</td>
          <td>${pq?nf(pq):'-'}</td><td class="${need?'neg':''}">${need?kg(need):'-'}</td>
          <td class="${av<need?'neg':'pos'}" style="font-weight:700">${kg(av)}</td>
          <td class="l" style="font-family:var(--sans)">${esc(b2.n||'')}</td></tr>`;
@@ -11130,7 +11132,7 @@ function openCoil(i){
 function unlockCoil(){
   const i=+$('cIdx').value, c=S.coils[i]; if(!c)return;
   if(!confirm('직접 고친 값을 지우고 다음 최신화 때 연동값으로 되돌립니다.\n진행할까요?'))return;
-  unlockAll(c); save(); closeAll(); render();
+  unlockAll(c); touchRaw(c); save(); closeAll(); render();
   toast('되돌렸습니다 · [🔄 최신화]를 누르면 연동값으로 채워집니다');
 }
 function saveCoil(){
@@ -11206,7 +11208,7 @@ function openBom(i,pre){
   $('bIdx').value=i;
   [['bPn','pn'],['bMt','mt'],['bT','t'],['bW','w'],['bNet','net'],['bY','y'],['bUw','uw'],['bN','n']]
     .forEach(([f,k])=>$(f).value=b[k]==null?'':b[k]);
-  bInfo(); $('bDel').style.display=n?'none':'';
+  bInfo(); $('bDel').style.display=n?'none':''; $('bFix').style.display=specH(b)?'':'none';
   fillRawLists(); $('mBom').classList.add('on');
   if(n)setTimeout(()=>$('bPn').focus(),80);
 }
@@ -11242,9 +11244,20 @@ function saveBom(){
   if(dup>=0){toast('이미 등록된 품번입니다');return;}
   const o={pn,mt:$('bMt').value.trim().toUpperCase(),t:+$('bT').value||0,w:+$('bW').value||0,
     net:+$('bNet').value||0,y:+$('bY').value||0,uw:+$('bUw').value||0,n:$('bN').value.trim()};
-  if(i<0){touchRaw(o);S.bom.push(o);} else {Object.assign(S.bom[i],o);touchRaw(S.bom[i]);}
+  if(i<0){touchRaw(o);S.bom.push(o);}
+  else{ const b=S.bom[i], h0=specH(b), ch=f=>String(b[f]==null?'':b[f])!==String(o[f]);
+    if(b.src==='MES'&&(h0||['mt','t','w','uw'].some(ch))){       /* 손으로 고친 규격은 MES 값으로 바뀌지 않게 정해 둔다 */
+      const h={mt:o.mt,t:o.t,w:o.w,at:nowIso()}; if(ch('uw')||(h0&&h0.uw))h.uw=o.uw; o.h=h; }
+    Object.assign(b,o); specFix(b); touchRaw(b); }
   S.bom.sort((a,b)=>a.pn.localeCompare(b.pn,'en',{numeric:true}));
   save(); autoBom(true); render(); closeAll();
+}
+/* 손으로 정한 규격을 풀고 MES 설비에 걸린 코일의 규격을 다시 쓴다 */
+function specFree(){
+  const b=S.bom[+$('bIdx').value]; if(!specH(b))return;
+  if(!confirm(b.pn+' 의 손으로 넣은 규격을 풀고, 다음부터 MES 설비에 걸린 코일의 규격을 자동으로 씁니다.\n진행할까요?'))return;
+  b.h={off:1,at:nowIso()}; b.n=String(b.n||'').replace(' · 규격 수기입력',''); touchRaw(b);
+  save(); render(); closeAll(); toast('자동으로 되돌렸습니다 · 이 품번이 설비에 걸리면 MES 값으로 바뀝니다');
 }
 function delBom(){
   const i=+$('bIdx').value, pn=S.bom[i].pn;
@@ -11919,7 +11932,7 @@ function mcBom(b2,i){
   const it=S.items.find(x=>x.pn===b2.pn);
   return `<tr><td onclick="openBom(${i})">
     <div class="mtitle"><span class="pn">${esc(b2.pn)}</span>
-      <span class="tag" style="background:${b2.src==='MES'?'#E3EDF7':'#EEF2F6'};color:${b2.src==='MES'?'#1F5FA8':'#4a5968'}">${b2.src==='MES'?'MES':'수기'}</span></div>
+      <span class="tag" style="background:${b2.src==='MES'?'#E3EDF7':'#EEF2F6'};color:${b2.src==='MES'?'#1F5FA8':'#4a5968'}">${b2.src==='MES'?'MES'+(specH(b2)?' 🔒':''):'수기'}</span></div>
     <div class="mrow"><span>${esc(it?it.nm:'')}</span></div>
     <div class="mrow"><span>${b2.mt?esc(b2.mt)+' '+tmm(b2.t)+'t'+(b2.w?' × '+nf(b2.w)+'W':' 폭무관'):'<b style="color:#B3261E">규격 미상</b>'}</span></div>
     <div class="mrow"><b class="mbig">${(+b2.uw*1000).toFixed(1)}</b><span>g/EA</span>
@@ -11968,13 +11981,41 @@ function rawPayload(){
 }
 /* 서버 문서(마지막으로 받은 글자 그대로)와 올릴 내용이 같은가 — 기기마다 다른 번호(id·cid·cseq·mseq)와 시각(ua), 순서는 따지지 않는다 */
 let RAW_SRV='';
+const rawEq=(a,b)=>{ if(a===b) return true; if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b)) return false;
+  const ka=Object.keys(a).filter(k=>a[k]!==undefined), kb=Object.keys(b).filter(k=>b[k]!==undefined); return ka.length===kb.length&&ka.every(k=>rawEq(a[k],b[k])); };
+/* ═══ 합치기 기준 ═══
+   코일·소요량은 MES·수입검사에서 자동으로 채워지는 칸이 많아, 두 기기의 값이 달라도 고친 시각(ua)은 같거나 비어 있다.
+   전에는 그럴 때 늘 '이 기기 값' 을 남겨서, 화면을 여는 기기마다 자기 옛 값으로 서버를 덮어썼다
+   (45631-26010C 규격이 1.4×190 ↔ 0.6×102, 코일 27본의 성적서 번호가 여는 PC 마다 뒤바뀜).
+   → 서버와 마지막으로 맞춘 때(또는 화면을 연 때)의 값을 RAW_B 에 두고, 그 뒤 이 기기가 바꾼 줄만 이 기기 값, 나머지는 서버 값을 쓴다.
+   실사 입력 중인 수량(ct)과 기기 번호(id)는 이 기기 것이라 견주지도 바꾸지도 않는다 */
+let RAW_B=null;
+const rawRow=o=>{ const x=Object.assign({},o); delete x.id; delete x.ct; return x; };
+function rawBase(){ const m=(L,k)=>new Map(L.map(x=>[String(x[k]||'').trim(),rawRow(x)])); return {coils:m(S.coils,'cno'),bom:m(S.bom,'pn')}; }
+/* 사급 목록·고객 규칙처럼 시각이 없는 설정 — 이 기기에서 바꾸면 표시해 두고, 올릴 때까지만 이 기기 값을 지킨다 */
+const RAW_SET=['supAlias','freeMat','custRule','lifeRule'];
+function rawMark(k){ if(!S.rawUn||typeof S.rawUn!=='object')S.rawUn={}; S.rawUn[k]=nowIso(); rawDirty=true; schedRawPush(); }
+/* ═══ 손으로 정한 소재 규격 ═══
+   b.h={mt,t,w,uw,at} — 손으로 넣은 재질·두께·폭(원단위는 손으로 고쳤을 때만)과 넣은 시각. 늦게 넣은 것을 모든 기기가 쓴다.
+   전에는 MES 설비에 다른 품번의 코일이 걸린 것으로 등록되면 그 코일의 규격·소요량이 들어와 손으로 넣은 값이 지워졌다.
+   {off:1} = [자동으로 되돌리기] */
+const SPEC_OK={'45631-26010C':{mt:'SPCC',t:1.4,w:190,uw:0.388,at:'2026-12-30T00:50:00.000Z'}};   /* 사용자 확인값 — MES 20호기에는 0.6t 코일이 걸린 것으로 등록되어 있다 */
+const specH=b=>b&&b.h&&!b.h.off?b.h:null;
+function specFix(b){
+  const k=SPEC_OK[b.pn];
+  if(k&&String((b.h||{}).at||'')<k.at) b.h=Object.assign({},k);
+  else if(!b.h&&/규격 수기입력/.test(b.n||'')&&b.mt&&+b.t) b.h={mt:b.mt,t:+b.t,w:+b.w||0,at:''};      /* 이 표시가 생기기 전에 넣은 수기 규격 */
+  const h=specH(b); if(!h) return b;
+  b.mt=h.mt; b.t=h.t; b.w=h.w; if(h.uw) b.uw=h.uw;
+  if(!b.ua) b.ua=h.at||'2026-12-30T00:50:00.000Z';                 /* 아직 새로고침하지 않은 옛 화면도 이 값을 받아 가게 */
+  if(!b.n||/^MES 자동 · 소요/.test(b.n)) b.n='MES 자동 · 소요 '+(+((+b.uw||0)*1000).toFixed(1))+'g/EA · 규격 수기입력';
+  return b;
+}
 function rawSame(p){
   let v; try{ v=(JSON.parse(RAW_SRV||'[]')[0]||{}).value; }catch(e){} if(!v||!v.coils||!v.bom||!v.mled) return false;
   const uid=x=>x.uid||x.mk||(x.cno+'|'+x.d+'|'+x.k+'|'+x.q), by=(L,k)=>{ const o={}, c={}; L.forEach(x=>{ const i=k(x); o[i+'|'+(c[i]=(c[i]||0)+1)]=Object.assign({},x,{id:0,cid:0}); }); return o; };
   const n=x=>Object.assign({},x,{ua:0,cseq:0,mseq:0,n:[x.coils.length,x.bom.length,x.mled.length],coils:by(x.coils,c=>String(c.cno).trim()),bom:by(x.bom,b=>String(b.pn).trim()),mled:by(x.mled,uid)});
-  const eq=(a,b)=>{ if(a===b) return true; if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b)) return false;
-    const ka=Object.keys(a).filter(k=>a[k]!==undefined), kb=Object.keys(b).filter(k=>b[k]!==undefined); return ka.length===kb.length&&ka.every(k=>eq(a[k],b[k])); };
-  return eq(n(p),n(v));
+  return rawEq(n(p),n(v));
 }
 async function pushRaw(silent){
   if(rawBusy)return; rawBusy=true;
@@ -11986,14 +12027,15 @@ async function pushRaw(silent){
       if(q.ok){ const j=await q.json(); const su=j[0]&&j[0].updated_at;
         if(su&&(!S.rawPullAt||new Date(su)>new Date(S.rawPullAt))){ await pullRaw(true); try{ autoBom(false); }catch(e){} } }
     }catch(e){ console.warn('pushRaw 사전 받기:',e.message); }
-    const body=rawPayload();
-    if(silent&&rawSame(body)){ rawDirty=false; return true; }   /* 바뀐 것이 없으면 올리지 않는다 (1.6MB) */
+    const body=rawPayload(), snap=rawBase(), un=Object.assign({},S.rawUn);
+    const done=()=>{ RAW_B=snap; rawDirty=false; let z=0; Object.keys(un).forEach(k=>{ if(S.rawUn&&S.rawUn[k]===un[k]){ delete S.rawUn[k]; z=1; } }); if(z)save(); };
+    if(silent&&rawSame(body)){ done(); return true; }           /* 바뀐 것이 없으면 올리지 않는다 (1.6MB) */
     const r=await fetch(SB_URL+'/rest/v1/kv_store?on_conflict=key',
       {method:'POST',headers:rawHdr('return=minimal,resolution=merge-duplicates'),
        body:JSON.stringify([{key:RAW_KEY,value:body,updated_at:nowIso()}])});
     if(!r.ok)throw new Error('HTTP '+r.status);
     RAW_SRV='';                                                 /* 방금 올렸으니 다음에는 다시 받아 견준다 */
-    rawDirty=false;
+    done();
     if(!silent)toast('원소재 자료를 공유 저장했습니다');
     return true;
   }catch(e){
@@ -12017,8 +12059,9 @@ function dedupCoils(){
 }
 function mergeRaw(sv){
   if(!sv||typeof sv!=='object')return {c:0,b:0,m:0,d:0};
+  const B0=RAW_B||(RAW_B=rawBase());
   dedupCoils();
-  let c=0,b=0,m=0,dn=0;
+  let c=0,b=0,m=0,dn=0,fix=0;
   /* ① 삭제 기록 합치기 — 다른 기기에서 지운 코일은 여기서도 지운다 */
   const DEL=Object.assign({},sv.del||{},S.rawDel||{});
   S.rawDel=DEL;
@@ -12031,28 +12074,43 @@ function mergeRaw(sv){
       dn=ids.size;
     }
   }
-  if(sv.supAlias&&Object.keys(sv.supAlias).length&&!Object.keys(S.supAlias||{}).length)
-    S.supAlias=sv.supAlias;
-  if(sv.freeMat!=null&&S.freeMat==null)S.freeMat=sv.freeMat;
-  if(sv.custRule!=null&&S.custRule==null)S.custRule=sv.custRule;
-  if(sv.lifeRule!=null&&S.lifeRule==null)S.lifeRule=sv.lifeRule;
+  const un=S.rawUn||{};
+  RAW_SET.forEach(k=>{ const v=sv[k];
+    if(v==null||un[k]||(typeof v==='object'&&!Object.keys(v).length)||rawEq(S[k],v)) return;
+    S[k]=v; c++; });
   if(S.lifeRule===LIFE_OLD)S.lifeRule=LIFE_DEF;        /* 옛 기본값 → SQ 3개월 */
   /* 코일: 코일번호 기준 */
-  const byCno=new Map(S.coils.map(x=>[x.cno,x]));
+  const byCno=new Map(S.coils.map(x=>[x.cno,x])), lks=x=>String(x.lk||'').split(',').filter(Boolean);
   (sv.coils||[]).forEach(r=>{
     if(gone.has(r.cno)&&String(r.ua||'')<=String(DEL[r.cno]||''))return;   /* 지운 코일은 다시 받지 않음 */
-    const mine=byCno.get(r.cno);
-    if(!mine){ S.coils.push(Object.assign({},r,{id:S.cseq++})); c++; return; }
-    if(String(r.ua||'')>String(mine.ua||'')){
-      const id=mine.id; Object.assign(mine,r,{id}); c++;
+    const k=String(r.cno||'').trim(), mine=byCno.get(r.cno);
+    if(!mine){ const nc=Object.assign({},r,{id:S.cseq++}); delete nc.ct; S.coils.push(nc); B0.coils.set(k,rawRow(nc)); c++; return; }
+    const me=rawRow(mine);
+    if(!rawEq(me,rawRow(r))){
+      const um=String(mine.ua||''), ur=String(r.ua||''), b1=B0.coils.get(k);
+      if(!(ur>um||(ur===um&&(!b1||rawEq(me,b1))))){ B0.coils.set(k,rawRow(r)); return; }   /* 이 기기가 바꾼 줄 */
+      const keep={id:mine.id};
+      if(ur===um){ const own=lks(mine).filter(f=>!lks(r).includes(f)); own.forEach(f=>keep[f]=mine[f]);   /* 손으로 고쳐 잠근 칸은 지킨다 */
+        if(own.length)keep.lk=lks(r).concat(own).join(','); }
+      else if(!r.lk) delete mine.lk;
+      if('ct' in mine)keep.ct=mine.ct;
+      Object.assign(mine,r,keep); if(!('ct' in keep))delete mine.ct;
+      c++;
     }
+    B0.coils.set(k,rawRow(mine));
   });
-  /* 소요량: 품번 기준 */
+  /* 소요량: 품번 기준 — 손으로 정한 규격(h)이 있는 쪽·늦게 정한 쪽을 먼저 본다 */
+  S.bom.forEach(specFix);
   const byPn=new Map(S.bom.map(x=>[x.pn,x]));
-  (sv.bom||[]).forEach(r=>{
-    const mine=byPn.get(r.pn);
-    if(!mine){ S.bom.push(Object.assign({},r)); b++; return; }
-    if(String(r.ua||'')>String(mine.ua||'')){ Object.assign(mine,r); b++; }
+  (sv.bom||[]).forEach(r0=>{
+    const r=specFix(Object.assign({},r0)), k=String(r.pn||'').trim(), mine=byPn.get(r.pn);
+    if(!mine){ S.bom.push(r); b++; }
+    else if(!rawEq(mine,r)){
+      const at=x=>x.h?'1'+(x.h.at||''):'', hm=at(mine), hr=at(r), um=String(mine.ua||''), ur=String(r.ua||''), b1=B0.bom.get(k);
+      if(hm!==hr?hr>hm:um!==ur?ur>um:(!b1||rawEq(mine,b1))){ Object.keys(mine).forEach(f=>{ if(!(f in r))delete mine[f]; }); Object.assign(mine,r); b++; }
+    }
+    const now=mine||r; if((now.h||r0.h)&&!rawEq(now,r0)) fix++;            /* 서버의 규격이 손으로 정한 값과 다르다 → 바로 올려 맞춘다 */
+    B0.bom.set(k,rawRow(r0));
   });
   /* 수기 입출고 전표: uid 기준 */
   const uidOf=x=>x.uid||x.mk||(x.cno+'|'+x.d+'|'+x.k+'|'+x.q);
@@ -12067,9 +12125,9 @@ function mergeRaw(sv){
     have.add(u); m++;
   });
   /* 사전류는 합집합 */
-  S.spec=Object.assign({},sv.spec||{},S.spec||{});
-  S.lotDate=Object.assign({},sv.lotDate||{},S.lotDate||{});
-  S.msf=Object.assign({},sv.msf||{},S.msf||{});
+  S.spec=Object.assign({},S.spec||{},sv.spec||{});
+  S.lotDate=Object.assign({},S.lotDate||{},sv.lotDate||{});
+  { const f=Object.assign({},S.msf||{},sv.msf||{}); Object.keys(S.msf||{}).forEach(k=>{ if(un['msf|'+k])f[k]=S.msf[k]; }); S.msf=f; }
   if(sv.baseSet&&String(sv.baseSet)>String(S.baseSet||'')){
     /* 서버에서 기준 재설정(MES 재고로 맞춤)이 있었다 — 시작일을 그대로 따르고 옛 자동차감은 버린다 */
     S.baseSet=sv.baseSet; if(sv.iqcFrom)S.iqcFrom=sv.iqcFrom;
@@ -12080,7 +12138,7 @@ function mergeRaw(sv){
   c+=dedupCoils();
   S.cseq=Math.max(S.cseq||1,...S.coils.map(x=>+x.id||0))+1;
   S.mseq=Math.max(S.mseq||1,...S.mled.map(x=>+x.id||0))+1;
-  return {c,b,m,d:dn};
+  return {c,b,m,d:dn,fix};
 }
 async function pullRaw(silent){
   try{
@@ -12092,6 +12150,7 @@ async function pullRaw(silent){
     const g=mergeRaw(j[0].value);
     if(g.c||g.b||g.m||g.d){ S.coils.sort((a,b2)=>String(a.d||'').localeCompare(String(b2.d||''))||a.id-b2.id);
       save(); }
+    if(g.fix&&!rawBusy){ rawDirty=true; schedRawPush(); }
     S.rawPullAt=j[0].updated_at;
     if(!silent&&(g.c||g.b||g.m||g.d))toast('다른 기기 자료 반영 · 코일 '+g.c+' / 소요량 '+g.b
       +' / 전표 '+g.m+(g.d?' / 삭제 '+g.d:''));
@@ -12430,20 +12489,23 @@ async function syncEq(silent){
     }).filter(e=>e.pn||e.lot);
 
     /* 품번별 소요g → 원단위 자동 반영 (수기 등록분은 건드리지 않음) */
-    let bAdd=0,bUpd=0; const noSpec=new Set();
+    let bAdd=0,bUpd=0; const noSpec=new Set(), sig=()=>JSON.stringify(S.bom.map(b=>[b.pn,b.mt,b.t,b.w,b.uw])), sig0=sig();
     S.eq.forEach(e=>{
       if(!e.pn||!(e.ug>0))return;
       const uw=Math.round(e.ug/1000*10000)/10000;
       const coil=e.lot?S.coils.find(c=>c.cno===String(e.lot).trim()):null;
-      let b=S.bom.find(x=>x.pn===e.pn);
+      let b=S.bom.find(x=>x.pn===e.pn); const h=specH(b);
       if(!b){
         b={pn:e.pn,mt:'',t:0,w:0,net:0,y:0,uw,n:'MES 자동 · 소요 '+e.ug+'g/EA',src:'MES',lot:e.lot||''};
         S.bom.push(b); bAdd++;
       }else if(b.src==='MES'){
-        if(b.uw!==uw){b.uw=uw;b.n='MES 자동 · 소요 '+e.ug+'g/EA';bUpd++;}
+        /* 손으로 정한 규격과 두께가 다른 코일이 걸려 있으면 다른 품번의 코일이 잘못 등록된 것 — 그 소요량도 받지 않는다 */
+        const ct=(coil&&+coil.t)||e.t||0, no=h&&(h.uw||(ct&&Math.abs(ct-h.t)>0.05));
+        if(b.uw!==uw&&!no){b.uw=uw;b.n='MES 자동 · 소요 '+e.ug+'g/EA'+(h?' · 규격 수기입력':'');bUpd++;}
       }
       /* ① MES 가 소재 규격을 직접 갖고 있으면 그것이 가장 정확하다 (폭 포함) */
-      if((b.src==='MES'||!b.mt)&&e.mt&&e.t){
+      if(h){ /* 손으로 정한 규격은 그대로 둔다 */ }
+      else if((b.src==='MES'||!b.mt)&&e.mt&&e.t){
         if(b.mt!==e.mt||b.t!==e.t||b.w!==(e.w||0)){
           b.mt=e.mt; b.t=e.t; b.w=e.w||0;
           b.n='MES 자동 · 소요 '+e.ug+'g/EA'+(e.rc?' · 소재 '+e.rc:'')
@@ -12462,7 +12524,7 @@ async function syncEq(silent){
           b.n=(b.n||'')+' · 규격 HEAT '+lotBase(e.lot)+' 유추(폭 무관)';bUpd++;}
       }
       /* ④ MES 폭만이라도 있으면 채운다 */
-      if(b.mt&&!+b.w&&e.w){b.w=e.w;bUpd++;}
+      if(!h&&b.mt&&!+b.w&&e.w){b.w=e.w;bUpd++;}
       if(e.lot)b.lot=e.lot;
       if(!b.mt)noSpec.add(e.pn);
     });
@@ -12479,6 +12541,7 @@ async function syncEq(silent){
       S.bom.sort((a,b)=>a.pn.localeCompare(b.pn,'en',{numeric:true}));
       saveS(); autoBom(false);
     }
+    if(sig()!==sig0){ rawDirty=true; schedRawPush(); }    /* 규격·소요량이 바뀌었으면 바로 함께 쓴다 */
     S.eqLast=new Date().toISOString();
     render();
     /* 현장 코일 중 원장에 없는 LOT */
@@ -12704,6 +12767,7 @@ function saveSpecBulk(){
     const t=+tr.querySelector('.sp-t').value||0, w=+tr.querySelector('.sp-w').value||0;
     if(!mt||!t)return;
     b.mt=mt; b.t=t; b.w=w; b.n=(b.n||'').replace(/ · 규격.*$/,'')+' · 규격 수기입력';
+    b.h={mt,t,w,at:nowIso()}; touchRaw(b);
     /* 장착 코일에도 같은 규격을 채워 준다 */
     const c=b.lot?S.coils.find(x=>x.cno===String(b.lot).trim()):null;
     if(c&&!c.mt){c.mt=mt;c.t=t;}
@@ -14608,7 +14672,7 @@ $('mCno').oninput=mInfo; $('bPn').oninput=bInfo;
 $('cWt').oninput=()=>{const i=+$('cIdx').value; if(i>=0)$('cInfo').innerHTML='입고중량을 바꾸면 잔량이 함께 조정됩니다.';};
 document.addEventListener('change',e=>{
   if(!e.target.matches('#tRaw input[data-sf]'))return;
-  S.msf[e.target.dataset.sf]=+e.target.value||0; save(); rRaw();
+  S.msf[e.target.dataset.sf]=+e.target.value||0; rawMark('msf|'+e.target.dataset.sf); save(); rRaw();
 });
 ['ioF','ioT','ioQ','ioK'].forEach(i=>{$(i).oninput=rIo;$(i).onchange=rIo;});
 $('cntD').onchange=()=>$('i4').textContent=$('cntD').value;
@@ -17078,6 +17142,7 @@ function init(){
   if($('refreshInfo')&&S.refAt)$('refreshInfo').textContent='마지막 최신화 '+S.refAt+mesSyncTxt();
   $('iqcFrom').onchange=()=>{const d=$('iqcFrom').value; if(!bdGuard(d))return; S.iqcFrom=d;S.baseSet=nowIso();save();rawDirty=true;schedRawPush();autoBom(false);render();};
   fillRawLists(); autoBom(false);
+  S.bom.forEach(specFix); RAW_B=rawBase();               /* 화면을 연 때의 값 — 이 뒤에 이 기기가 바꾼 것만 이 기기 값으로 본다 */
   pullRaw(true).then(g=>{ if(g&&(g.c||g.b||g.m)){autoBom(false);render();} });
   $('dlP').innerHTML=S.party.concat(['한성','동진','대영']).map(p=>`<option value="${esc(p)}">`).join('');
   rDTabs(); render(); mcPaint(); mcPull(); extInit();
