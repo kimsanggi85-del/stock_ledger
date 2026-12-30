@@ -3,7 +3,7 @@
 <html lang="ko"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
 
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>재고 입출고 현황 v9.8 | 태진다이텍</title>
+<title>재고 입출고 현황 v9.9 | 태진다이텍</title>
 <script src="https://kimsanggi85-del.github.io/Daily-Production-Report/app_who.js?v=1" data-app="재고현황"></script>
 <style>
 :root{
@@ -6097,7 +6097,8 @@ body.qp-on{overflow:hidden}
           ② 미개봉 코일은 <b>[있음]</b>만 누르고, 사용중 코일만 실제 무게 입력 (없으면 <b>[없음]</b> 또는 0) →
           ③ <b>[✅ 조정전표 발행]</b>을 누르면 전산과 다른 코일만 <b>재고조정(+/−)</b> 전표가 만들어져 원장이 맞춰집니다.<br>
         · 실사값은 저장해 두었다가 나중에 이어서 입력할 수 있고, <b>[🧹 실사값 지우기]</b>로 초기화합니다.
-          발행한 조정전표는 <b>입출고 내역</b>에 <b>실사조정</b>으로 남습니다.<br>
+          발행한 조정전표는 <b>입출고 내역</b>에 <b>실사조정</b>으로 남습니다.
+          잘못 발행했으면 그 전표의 코일 No.를 눌러 수량을 고치거나 지우세요 — 다른 PC에도 같이 반영됩니다.<br>
         · <b>업체별 현황</b> 화면에서 공급업체별로 <b>입고 코일수 · 반출(소진) · 재고 코일수 · 잔량 kg</b>을
           한눈에 봅니다. 소진율 막대가 90% 이상이면 붉게 표시되어 재발주 시점을 잡을 수 있고,
           업체 행 아래에 규격별 소계가 붙습니다. 엑셀에도 첫 시트로 들어갑니다.<br>
@@ -6507,10 +6508,10 @@ body.qp-on{overflow:hidden}
     <div class="fld"><label>비고</label><input id="mN" style="font-family:var(--sans)"></div>
     <div id="mAutoWarn" style="display:none;background:#FFF3DC;border:1px solid #E0C070;border-radius:3px;
       padding:8px 10px;font-size:11.5px;color:#7A5200;margin-bottom:8px">
-      ⚠ 원단위 자동차감으로 생성된 전표입니다. 수정·삭제해도 [자동차감 실행] 시 다시 생성됩니다.
-      정정은 <b>재고조정(+/−)</b> 전표를 별도 등록하세요.</div>
+      ⚠ MES 사용량으로 자동 계산한 전표라 여기서 고치거나 지울 수 없습니다.
+      수량을 바로잡으려면 <b>재고조정(+/−)</b> 전표를 새로 등록하세요.</div>
     <div class="act">
-      <button class="btn k" onclick="saveMio()">저장</button>
+      <button class="btn k" id="mSave" onclick="saveMio()">저장</button>
       <button class="btn r" id="mDel" onclick="delMio()">삭제</button>
     </div>
   </div>
@@ -8488,12 +8489,15 @@ function autoBom(verbose){
   RU.forEach(x=>M.set('RU|'+x.k,x));
   /* 장착중 사용중량이 입고중량보다 크면(MES 에서 같은 HEAT 의 다른 코일 사용량이 섞이는 등) 입고중량까지만 뺀다 — 잔량이 마이너스로 재고를 깎지 않게 */
   MC.forEach(c=>{ const q=c.mes.st==='2'?(+c.wt||0):c.mes.st==='1'?Math.min(c.mes.usew,+c.wt||0):0; if(q>0.01)M.set('INV|'+c.src,{d:(c.mes.st==='2'?(c.mes.pout||c.mes.pon):c.mes.pon)||c.d,q,c}); });
-  let del=0;
+  /* 비고의 설비 이름 — 설비 이름표가 나중에 도착해도(처음 여는 PC) 이름이 맞게 따라간다 */
+  const invNote=c=>(c.mes.st==='2'?'MES 투입완료 · ':'MES 장착중 · ')+eqName(c.mes.mc)+(c.mes.sq?' · '+nf(c.mes.sq)+'shot':'');
+  let del=0, ren=0;
   for(let i=S.mled.length-1;i>=0;i--){
     const m=S.mled[i]; if(!m.auto)continue;
     const r=M.get(m.ref);
     const same=r&&(String(m.ref).indexOf('RU|')===0?(m.bq===r.kg&&m.d===r.d)
                  :String(m.ref).indexOf('INV|')===0?(m.bq===r.q&&m.d===r.d&&m.cid===r.c.id):(m.bq===r.q&&m.d===r.d));
+    if(same&&String(m.ref).indexOf('INV|')===0){ const n=invNote(r.c); if(m.n!==n){ m.n=n; ren++; } }
     if(!same||m.sh){S.mled.splice(i,1);del++;}   /* 미배정분은 매번 다시 시도 (코일이 새로 들어오면 배정된다) */
   }
   const done=new Set(S.mled.filter(m=>m.auto).map(m=>m.ref));
@@ -8527,8 +8531,7 @@ function autoBom(verbose){
   MC.forEach(c=>{
     const ref='INV|'+c.src; const r=M.get(ref); if(!r||done.has(ref))return;
     S.mled.push({id:S.mseq++,d:r.d,cid:c.id,cno:c.cno,k:'생산투입',q:Math.round(r.q*100)/100,pn:c.mes.pn||'',
-      n:(c.mes.st==='2'?'MES 투입완료 · ':'MES 장착중 · ')+eqName(c.mes.mc)+(c.mes.sq?' · '+nf(c.mes.sq)+'shot':''),
-      by:'AUTO',auto:1,ref,bq:r.q}); REM.set(c.id,R(c)-r.q); add++; invN++; invKg+=r.q; });
+      n:invNote(c),by:'AUTO',auto:1,ref,bq:r.q}); REM.set(c.id,R(c)-r.q); add++; invN++; invKg+=r.q; });
   /* ── MES 실사용 중량으로 차감 (MES 입고 자료가 없을 때) ── */
   let ruHit=0,ruKg=0;
   if(useMes){
@@ -8599,7 +8602,7 @@ function autoBom(verbose){
   });
   S.coils.forEach(c=>{if(c.st!=='반품')c.st=coilSt(c);});
   S.diag.noCoil=S.bom.filter(b=>!isFreeBom(b)).map(b=>({pn:b.pn,why:whyNoMatch(b)})).filter(x=>x.why);
-  if(add||del)save();
+  if(add||del||ren)save();
   if(verbose){
     const L=[];
     L.push('자동차감 결과');
@@ -8778,7 +8781,7 @@ function applyCoilCount(){
     +diff.slice(0,8).map(o=>'  '+o.c.cno+' : 전산 '+kg(o.sys)+' → 실사 '+kg(o.real)+' ('+(o.gap>0?'+':'')+kg(o.gap)+')').join('\n')
     +(diff.length>8?'\n  … 외 '+(diff.length-8)+'본':'')+'\n\n발행할까요?'))return;
   diff.forEach(o=>{
-    S.mled.push({id:S.mseq++,uid:'C'+d0.replace(/-/g,'')+'|'+o.c.cno,d:d0,cid:o.c.id,cno:o.c.cno,
+    S.mled.push({id:S.mseq++,uid:ledUid('C'+d0.replace(/-/g,'')+'|'+o.c.cno),ua:nowIso(),d:d0,cid:o.c.id,cno:o.c.cno,
       k:o.gap>0?'재고조정(+)':'재고조정(-)',q:Math.abs(o.gap),pn:'',
       n:'실사조정 (전산 '+kg(o.sys)+' → 실사 '+kg(o.real)+')',by,cnt:1});
   rawDirty=true; schedRawPush();
@@ -11166,14 +11169,15 @@ function delCoil(){
 
 /* ── 원소재 입출고 모달 ─────────────────────────────────────── */
 function openMio(id){
-  const m=id?S.mled.find(x=>x.id===id):null;
-  $('mAutoWarn').style.display=(m&&m.auto)?'block':'none';
+  const m=id?S.mled.find(x=>x.id===id):null, au=!!(m&&m.auto);
+  $('mAutoWarn').style.display=au?'block':'none';
+  ['mD','mK','mCno','mQ','mPn','mN'].forEach(i=>{ $(i).disabled=au; }); $('mSave').style.display=au?'none':'';   /* 자동 차감 전표는 보기만 */
   $('mId').value=m?m.id:'';
   $('mD').value=m?m.d:(ym===today().slice(0,7)?today():mEnd());
   $('mK').value=m?m.k:'구매입고';
   $('mCno').value=m?(m.cno||''):''; $('mQ').value=m?m.q:'';
   $('mPn').value=m?(m.pn||''):''; $('mN').value=m?(m.n||''):'';
-  $('mDel').style.display=m?'':'none';
+  $('mDel').style.display=m&&!au?'':'none';
   mInfo(); fillRawLists(); $('mMio').classList.add('on');
   if(!m)setTimeout(()=>$('mCno').focus(),80);
 }
@@ -11190,14 +11194,21 @@ function saveMio(){
   const o={d:$('mD').value||today(),cid:c.id,cno,k:$('mK').value,q:Math.round(q*100)/100,
     pn:$('mPn').value.trim(),n:$('mN').value.trim(),by:S.user||'수기'};
   const id=+$('mId').value;
-  if(id){const t=S.mled.find(x=>x.id===id);Object.assign(t,o);delete t.auto;delete t.ref;delete t.sh;touchRaw(t);}
-  else{const nm2=Object.assign({id:S.mseq++,uid:'M'+Date.now()+Math.random().toString(36).slice(2,6)},o);
-    S.mled.push(nm2); touchRaw(nm2);}
-  save(); render(); closeAll(); toast(cno+' '+o.k+' '+kg(q)+' kg 등록');
+  if(id){
+    const t=S.mled.find(x=>x.id===id);
+    if(!t){ closeAll(); render(); toast('다른 PC에서 지운 전표입니다 — 필요하면 새로 등록하세요'); return; }
+    if(t.auto){ toast('자동 차감 전표는 고칠 수 없습니다 — 재고조정(+/−) 전표를 새로 등록하세요'); return; }   /* 고치면 자동 차감이 다시 생겨 두 번 빠졌다 */
+    if(!t.uid&&!t.mk)t.uid=ledKey(t);          /* 번호가 없던 옛 전표 — 고치기 전 내용을 번호로 (다른 PC 의 같은 전표와 짝이 맞게) */
+    Object.assign(t,o); touchLed(t);
+  }else{const nm2=Object.assign({id:S.mseq++,uid:'M'+Date.now()+Math.random().toString(36).slice(2,6)},o);
+    S.mled.push(nm2); touchLed(nm2);}
+  dropX(); save(); render(); closeAll(); toast(cno+' '+o.k+' '+kg(q)+' kg '+(id?'수정':'등록'));
 }
 function delMio(){
-  if(!confirm('이 원소재 전표를 삭제할까요?'))return;
-  S.mled=S.mled.filter(x=>x.id!==+$('mId').value);
+  const t=S.mled.find(x=>x.id===+$('mId').value);
+  if(!t||t.auto){ closeAll(); render(); return; }
+  if(!confirm('이 원소재 전표를 삭제할까요?\n(다른 PC에서도 함께 지워집니다)'))return;
+  markLed(t); S.mled=S.mled.filter(x=>x!==t);
   save(); render(); closeAll(); toast('삭제되었습니다');
 }
 
@@ -11334,6 +11345,8 @@ const usable=c=>!isOff(c)&&c.st!=='반품'&&(c.iq==='합격'||c.iq==='특채'||c
 let iqcBusy=false;
 async function syncIqc(silent){
   if(iqcBusy)return; iqcBusy=true;
+  /* 처음 여는 PC — 서버의 코일·전표를 먼저 받는다. 성적서가 먼저 도착하면 임시 코일과 겹친 분할 전표를 만들어 서버에 올렸다 */
+  if(!S.mesMode&&!S.rawPullAt){ try{ await pullRaw(true); autoBom(false); }catch(e){} }
   const from=($('iqcFrom')&&$('iqcFrom').value)||S.iqcFrom||IQC_FROM_DEF;
   S.iqcFrom=from;
   try{
@@ -11950,6 +11963,32 @@ const rawHdr=pf=>{const o={apikey:SB_KEY,Authorization:'Bearer '+SB_KEY,'Content
   if(pf)o.Prefer=pf; return o;};
 const nowIso=()=>new Date().toISOString();
 function touchRaw(o){ if(o)o.ua=nowIso(); rawDirty=true; schedRawPush(); }
+/* ═══ 코일 수기 전표(직접 입력·실사 조정) ═══
+   전표마다 번호(uid)가 있다. 같은 번호는 늦게 고친 쪽을 모든 기기가 쓰고, 지운 전표는 번호와 지운 시각을 삭제 표시에 'L|번호' 로 남긴다.
+   전에는 합칠 때 번호가 이미 있으면 그냥 넘겨서 고친 수량이 다른 PC 로 가지 않았고, 삭제 표시가 없어서 지운 전표를 서버에서 도로 받아 왔다.
+   자동 차감 전표(auto)는 기기마다 MES 자료로 다시 계산하므로 공유하지 않는다 */
+const ledKey=m=>m.uid||m.mk||(m.cno+'|'+m.d+'|'+m.k+'|'+m.q);
+const ledLater=t=>{ const n=nowIso(), o=String(t||''); return o<n?n:new Date(Date.parse(o)+1).toISOString(); };   /* PC 시계가 서로 달라도 앞선 시각보다 늦게 */
+const splitMk=(p,c)=>'SPLIT|'+p+'|'+c, splitOf=m=>m.split&&m.mk?splitMk(m.cno,m.mk.split('|').pop()):'';      /* 슬릿 분할 전표의 짝 (모코일|자코일) */
+function touchLed(m){ m.ua=ledLater(m.ua); rawDirty=true; schedRawPush(); }
+function markLed(m){
+  if(!S.rawDel||typeof S.rawDel!=='object')S.rawDel={};
+  const t=ledLater(m.ua); S.rawDel['L|'+ledKey(m)]=t;
+  if(splitOf(m))S.rawDel['L|'+splitOf(m)]=t;                                  /* 지운 슬릿 분할 전표를 자동으로 다시 만들지 않게 */
+  rawDirty=true; schedRawPush();
+}
+/* 새 전표 번호 — 이미 있거나 지운 번호면 #2, #3 … (같은 날 같은 코일을 두 번 실사 조정하면 번호가 같아 다른 PC 에서 한 건이 빠졌다) */
+function ledUid(b){ const has=new Set(S.mled.filter(m=>!m.auto).map(ledKey)); let u=b, n=1; while(has.has(u)||(S.rawDel||{})['L|'+u])u=b+'#'+(++n); return u; }
+/* 옛 화면에서 같은 날 두 번 조정해 번호가 겹친 전표 — 어느 기기에서 해도 같은 순서로 ~2, ~3 을 붙인다. 내용까지 같은 것은 되돌아온 사본이라 하나만 둔다 */
+function ledUniq(L){
+  const body=m=>[m.d,m.k,+m.q||0,m.cno,m.n||''].join('|'), at=new Map(), out=new Set(), ord=m=>(/~\d+$/.test(m.uid||'')?'0':'1')+String(m.ua||'')+'|'+body(m);
+  L.filter(m=>!m.auto).map(m=>[ord(m),m]).sort((x,y)=>x[0]<y[0]?-1:x[0]>y[0]?1:0).forEach(([,m])=>{
+    const k=ledKey(m); let u=k, n=1;
+    while(at.has(u)&&body(at.get(u))!==body(m))u=k+'~'+(++n);
+    if(at.has(u)){ out.add(m); return; }
+    if(u!==k)m.uid=u; at.set(u,m); });
+  return out.size?L.filter(m=>!out.has(m)):L;
+}
 /* 지운 코일은 기록해 둔다 — 다른 기기에서 되살아나지 않게 */
 function markDel(cnos){
   if(!S.rawDel||typeof S.rawDel!=='object')S.rawDel={};
@@ -11991,7 +12030,9 @@ const rawEq=(a,b)=>{ if(a===b) return true; if(!a||!b||typeof a!=='object'||type
    실사 입력 중인 수량(ct)과 기기 번호(id)는 이 기기 것이라 견주지도 바꾸지도 않는다 */
 let RAW_B=null;
 const rawRow=o=>{ const x=Object.assign({},o); delete x.id; delete x.ct; return x; };
-function rawBase(){ const m=(L,k)=>new Map(L.map(x=>[String(x[k]||'').trim(),rawRow(x)])); return {coils:m(S.coils,'cno'),bom:m(S.bom,'pn')}; }
+const rawLed=o=>{ const x=Object.assign({},o); delete x.id; delete x.cid; return x; };
+function rawBase(){ const m=(L,k)=>new Map(L.map(x=>[String(x[k]||'').trim(),rawRow(x)]));
+  return {coils:m(S.coils,'cno'),bom:m(S.bom,'pn'),mled:new Map(S.mled.filter(x=>!x.auto).map(x=>[ledKey(x),rawLed(x)]))}; }
 /* 사급 목록·고객 규칙처럼 시각이 없는 설정 — 이 기기에서 바꾸면 표시해 두고, 올릴 때까지만 이 기기 값을 지킨다 */
 const RAW_SET=['supAlias','freeMat','custRule','lifeRule'];
 function rawMark(k){ if(!S.rawUn||typeof S.rawUn!=='object')S.rawUn={}; S.rawUn[k]=nowIso(); rawDirty=true; schedRawPush(); }
@@ -12013,12 +12054,13 @@ function specFix(b){
 }
 function rawSame(p){
   let v; try{ v=(JSON.parse(RAW_SRV||'[]')[0]||{}).value; }catch(e){} if(!v||!v.coils||!v.bom||!v.mled) return false;
-  const uid=x=>x.uid||x.mk||(x.cno+'|'+x.d+'|'+x.k+'|'+x.q), by=(L,k)=>{ const o={}, c={}; L.forEach(x=>{ const i=k(x); o[i+'|'+(c[i]=(c[i]||0)+1)]=Object.assign({},x,{id:0,cid:0}); }); return o; };
-  const n=x=>Object.assign({},x,{ua:0,cseq:0,mseq:0,n:[x.coils.length,x.bom.length,x.mled.length],coils:by(x.coils,c=>String(c.cno).trim()),bom:by(x.bom,b=>String(b.pn).trim()),mled:by(x.mled,uid)});
+  const by=(L,k)=>{ const o={}, c={}; L.forEach(x=>{ const i=k(x); o[i+'|'+(c[i]=(c[i]||0)+1)]=Object.assign({},x,{id:0,cid:0}); }); return o; };
+  const n=x=>Object.assign({},x,{ua:0,cseq:0,mseq:0,n:[x.coils.length,x.bom.length,x.mled.length],coils:by(x.coils,c=>String(c.cno).trim()),bom:by(x.bom,b=>String(b.pn).trim()),mled:by(x.mled,ledKey)});
   return rawEq(n(p),n(v));
 }
 async function pushRaw(silent){
-  if(rawBusy)return; rawBusy=true;
+  let back=null;
+  if(rawBusy){ if(rawDirty)schedRawPush(); return; } rawBusy=true;      /* 올리는 중에 고친 것은 끝난 뒤 다시 올린다 */
   try{
     /* 저장 전에 서버가 이 기기가 마지막으로 받은 뒤 바뀌었으면 먼저 받아 합친다.
        (옛 자료를 들고 있던 기기가 통째로 덮어써서, 다른 곳에서 지운 코일이 되살아나던 문제) */
@@ -12027,8 +12069,8 @@ async function pushRaw(silent){
       if(q.ok){ const j=await q.json(); const su=j[0]&&j[0].updated_at;
         if(su&&(!S.rawPullAt||new Date(su)>new Date(S.rawPullAt))){ await pullRaw(true); try{ autoBom(false); }catch(e){} } }
     }catch(e){ console.warn('pushRaw 사전 받기:',e.message); }
-    const body=rawPayload(), snap=rawBase(), un=Object.assign({},S.rawUn);
-    const done=()=>{ RAW_B=snap; rawDirty=false; let z=0; Object.keys(un).forEach(k=>{ if(S.rawUn&&S.rawUn[k]===un[k]){ delete S.rawUn[k]; z=1; } }); if(z)save(); };
+    const body=rawPayload(), snap=rawBase(), un=Object.assign({},S.rawUn), was=rawDirty; rawDirty=false; back=()=>{ rawDirty=rawDirty||was; };
+    const done=()=>{ RAW_B=snap; back=null; let z=0; Object.keys(un).forEach(k=>{ if(S.rawUn&&S.rawUn[k]===un[k]){ delete S.rawUn[k]; z=1; } }); if(z)save(); };
     if(silent&&rawSame(body)){ done(); return true; }           /* 바뀐 것이 없으면 올리지 않는다 (1.6MB) */
     const r=await fetch(SB_URL+'/rest/v1/kv_store?on_conflict=key',
       {method:'POST',headers:rawHdr('return=minimal,resolution=merge-duplicates'),
@@ -12039,6 +12081,8 @@ async function pushRaw(silent){
     if(!silent)toast('원소재 자료를 공유 저장했습니다');
     return true;
   }catch(e){
+    if(back)back();
+    if(rawDirty){ clearTimeout(rawTmr); rawTmr=setTimeout(()=>pushRaw(true),60e3); }      /* 못 올린 것이 남아 있으면 1분 뒤 다시 */
     if(!silent)toast('원소재 공유 저장 실패: '+e.message);
     console.warn('pushRaw:',e.message);
     return false;
@@ -12059,6 +12103,8 @@ function dedupCoils(){
 }
 function mergeRaw(sv){
   if(!sv||typeof sv!=='object')return {c:0,b:0,m:0,d:0};
+  if(!S.mesMode&&(sv.coils||[]).some(x=>String(x.src||'').indexOf('MESRCV|')===0))S.mesMode=true;      /* 서버가 이미 MES 입고 기준이다 */
+  S.mled=ledUniq(S.mled);
   const B0=RAW_B||(RAW_B=rawBase());
   dedupCoils();
   let c=0,b=0,m=0,dn=0,fix=0;
@@ -12114,18 +12160,31 @@ function mergeRaw(sv){
     const now=mine||r; if((now.h||r0.h)&&!rawEq(now,r0)) fix++;            /* 서버의 규격이 손으로 정한 값과 다르다 → 바로 올려 맞춘다 */
     B0.bom.set(k,rawRow(r0));
   });
-  /* 수기 입출고 전표: uid 기준 */
-  const uidOf=x=>x.uid||x.mk||(x.cno+'|'+x.d+'|'+x.k+'|'+x.q);
-  const have=new Set(S.mled.map(uidOf));
+  /* 수기 입출고 전표: 번호 기준 — 지운 전표는 받지 않고, 같은 번호는 늦게 고친 쪽을 쓴다 */
+  const dead=x=>{ const t=DEL['L|'+ledKey(x)]; return !!t&&String(x.ua||'')<=String(t); };
+  { const n=S.mled.length; S.mled=S.mled.filter(x=>x.auto||!dead(x)); m+=n-S.mled.length; }
+  const own=new Map(), auto=new Set(); S.mled.forEach(x=>{ if(x.auto)auto.add(ledKey(x)); else own.set(ledKey(x),x); });
   const cnoId=new Map(S.coils.map(x=>[x.cno,x.id]));
-  (sv.mled||[]).forEach(r=>{
-    const u=uidOf(r);
-    if(have.has(u))return;
+  const rows=ledUniq((sv.mled||[]).map(r=>Object.assign({},r))), pair=new Set(rows.map(splitOf));
+  rows.forEach(r=>{
+    const u=ledKey(r), mine=own.get(u);
+    if(dead(r)){ fix++; return; }             /* 서버에 지운 전표가 남아 있다 → 바로 올려 치운다 */
     const cid=cnoId.get(r.cno);
     if(r.cid&&!cid)return;                    /* 대상 코일이 없으면 건너뜀 */
-    S.mled.push(Object.assign({},r,{id:S.mseq++,cid:cid||r.cid}));
-    have.add(u); m++;
+    if(!mine){
+      if(!r.uid&&!r.mk&&auto.has(u))return;   /* 옛 화면에서 자동 차감 전표를 그대로 저장한 사본 */
+      const n=Object.assign({},r,{id:S.mseq++,cid:cid||r.cid}); S.mled.push(n); own.set(u,n); m++;
+    }else if(!rawEq(rawLed(mine),rawLed(r))){
+      const um=String(mine.ua||''), ur=String(r.ua||''), b1=B0.mled.get(u);
+      if(um!==ur?ur>um:(!b1||rawEq(rawLed(mine),b1))){ const id=mine.id; Object.keys(mine).forEach(f=>{ if(!(f in r))delete mine[f]; }); Object.assign(mine,r,{id,cid:cid||r.cid}); m++; }
+      else if(um>ur)fix++;                    /* 이 기기에서 더 늦게 고쳤다 → 바로 올린다 */
+    }
+    B0.mled.set(u,rawLed(r)); own.delete(u);
   });
+  /* 서버에 없고 이 기기에만 있는 전표 — 사람이 넣은 것은 바로 올리고(인터넷이 끊겼거나 저장 직후 창을 닫음), 자동으로 만든 분할 전표는 서버에 같은 짝이 있으면 버린다 */
+  if([...own.values()].some(x=>!x.split&&cnoId.has(x.cno)))fix++;
+  { const two=new Set([...own.values()].filter(x=>x.split&&!x.ua&&pair.has(splitOf(x)))); if(two.size){ S.mled=S.mled.filter(x=>!two.has(x)); m+=two.size; } }
+  dropX();
   /* 사전류는 합집합 */
   S.spec=Object.assign({},S.spec||{},sv.spec||{});
   S.lotDate=Object.assign({},S.lotDate||{},sv.lotDate||{});
@@ -12832,17 +12891,19 @@ function fillBomSpec(){
 function dedupHeat(){
   let n=0,kgs=0;
   const K=new Map(); S.coils.forEach(C=>{ const b=lotBase(C.cno), a=K.get(b); if(a)a.push(C); else K.set(b,[C]); });
+  /* 짝은 코일 번호로 본다 — 전에는 기기마다 다른 내부 번호로 표시해서, 여는 PC 마다 같은 분할 전표를 또 만들었다 */
+  const had=new Set(S.mled.map(splitOf));
   S.coils.forEach(P=>{
     if(!P.cno)return;
     const kids=(K.get(P.cno)||[]).filter(C=>C.id!==P.id&&C.cno!==P.cno);
     kids.forEach(C=>{
-      const mark='SPLIT|'+P.id+'|'+C.cno;
-      if(S.mled.some(m=>m.mk===mark))return;
+      const mark=splitMk(P.cno,C.cno);
+      if(had.has(mark)||(S.rawDel||{})['L|'+mark])return;
       const av=remOf(P); if(av<=0.01)return;
       const q=Math.round(Math.min(av,+C.wt||0)*100)/100; if(q<=0)return;
       S.mled.push({id:S.mseq++,d:C.d||today(),cid:P.id,cno:P.cno,k:'재고조정(-)',q,pn:'',
         n:'슬릿 분할 → '+C.cno+' (이중계상 방지)',by:'AUTO',split:1,mk:mark});
-      n++; kgs+=q;
+      had.add(mark); n++; kgs+=q;
     });
   });
   return {n,kgs};
@@ -17145,7 +17206,7 @@ function init(){
   $('iqcFrom').onchange=()=>{const d=$('iqcFrom').value; if(!bdGuard(d))return; S.iqcFrom=d;S.baseSet=nowIso();save();rawDirty=true;schedRawPush();autoBom(false);render();};
   fillRawLists(); autoBom(false);
   S.bom.forEach(specFix); RAW_B=rawBase();               /* 화면을 연 때의 값 — 이 뒤에 이 기기가 바꾼 것만 이 기기 값으로 본다 */
-  pullRaw(true).then(g=>{ if(g&&(g.c||g.b||g.m)){autoBom(false);render();} });
+  pullRaw(true).then(g=>{ if(g&&(g.c||g.b||g.m||g.d)){autoBom(false);render();} });
   $('dlP').innerHTML=S.party.concat(['한성','동진','대영']).map(p=>`<option value="${esc(p)}">`).join('');
   rDTabs(); render(); mcPaint(); mcPull(); extInit();
   setTimeout(()=>{ try{ cntRemind(false); }catch(e){ console.warn('실사 안내:',e.message); } },2500);   /* 월말 재고실사 안내 */
