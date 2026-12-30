@@ -3,7 +3,7 @@
 <html lang="ko"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
 
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>재고 입출고 현황 v9.4 | 태진다이텍</title>
+<title>재고 입출고 현황 v9.5 | 태진다이텍</title>
 <script src="https://kimsanggi85-del.github.io/Daily-Production-Report/app_who.js?v=1" data-app="재고현황"></script>
 <style>
 :root{
@@ -13520,6 +13520,9 @@ function sbcFind(m){
 function modelToPn(m){
   let s=String(m||'').trim();
   if(!s) return '';
+  /* SBC 는 품목대장(별칭·Inner/Outer)으로 먼저 찾는다 — 스스로 배우는 연결표에는 세트 품번이나 다른 기종이 적히기도 해서,
+     세트로 적힌 검사불량이 Inner·Outer 재고에서 양쪽 다 빠졌다 */
+  const sb=/inner|outer/i.test(s)?sbcPn(s):''; if(sb) return sb;
   /* ① 불량관리에 등록된 매핑이 최우선 */
   if(MODEL_MAP){
     const hit=MODEL_MAP[s.toUpperCase()] || MODEL_MAP[s.replace(/\s+/g,'').toUpperCase()];
@@ -13604,10 +13607,10 @@ async function syncInsp(){
   }
   /* 불량관리에서 삭제·수정된 건 정리 — 서버 사본 전체에서 찾는다
      (전에는 서버가 1,000줄까지만 돌려줘 그 뒤에 있는 옛 줄이 남았고, 품번 연결이 바뀐 검사불량이 두 번 빠졌다).
-     INSP_OLD 이전에 이미 남아 있던 옛 줄은 사용자 확인을 받은 뒤에 정리한다 */
+     INSP_OLD 이전에 이미 남아 있던 옛 줄은 사용자 확인을 받은 뒤에 정리한다 — SBC 는 확인을 받아 모두 정리한다 (2026-12-30) */
   if(all.length){
     const cur=new Set(recs.map(x=>x.src_key));
-    const stale=(await ledSrv()).filter(r=>/^INSPQ?\|/.test(r.src_key)&&!cur.has(r.src_key)&&Date.parse(r.updated_at)>=INSP_OLD).map(r=>r.src_key);
+    const stale=(await ledSrv()).filter(r=>/^INSPQ?\|/.test(r.src_key)&&!cur.has(r.src_key)&&(isSbcPn(r.pn)||Date.parse(r.updated_at)>=INSP_OLD)).map(r=>r.src_key);
     for(let i=0;i<stale.length;i+=40){
       const ch=stale.slice(i,i+40).map(k=>'"'+k+'"').join(',');
       await ledWrite('src_key=in.('+encodeURIComponent(ch)+')',
