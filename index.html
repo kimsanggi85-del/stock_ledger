@@ -3,7 +3,7 @@
 <html lang="ko"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
 
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>재고 입출고 현황 v9.7 | 태진다이텍</title>
+<title>재고 입출고 현황 v9.8 | 태진다이텍</title>
 <script src="https://kimsanggi85-del.github.io/Daily-Production-Report/app_who.js?v=1" data-app="재고현황"></script>
 <style>
 :root{
@@ -12063,7 +12063,9 @@ function mergeRaw(sv){
   dedupCoils();
   let c=0,b=0,m=0,dn=0,fix=0;
   /* ① 삭제 기록 합치기 — 다른 기기에서 지운 코일은 여기서도 지운다 */
-  const DEL=Object.assign({},sv.del||{},S.rawDel||{});
+  /* 같은 코일을 지운 시각이 기기마다 다르면 늦은 쪽을 따른다 — 전에는 늘 이 기기 시각이 이겨서, 옛 시각을 가진 PC 가 이미 지운 코일을 되살려 올렸다 */
+  const DEL=Object.assign({},sv.del||{});
+  Object.keys(S.rawDel||{}).forEach(k=>{ if(!(k in DEL)||String(S.rawDel[k])>String(DEL[k]))DEL[k]=S.rawDel[k]; });
   S.rawDel=DEL;
   const gone=new Set(Object.keys(DEL));
   if(gone.size){
