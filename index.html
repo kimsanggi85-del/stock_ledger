@@ -3,7 +3,7 @@
 <html lang="ko"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
 
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>재고 입출고 현황 v9.9 | 태진다이텍</title>
+<title>재고 입출고 현황 v9.10 | 태진다이텍</title>
 <script src="https://kimsanggi85-del.github.io/Daily-Production-Report/app_who.js?v=1" data-app="재고현황"></script>
 <style>
 :root{
@@ -6109,7 +6109,8 @@ body.qp-on{overflow:hidden}
           그 LOT 코일이 대장에 없으면 <b>다른 코일에서 빼지 않고</b> "미등록 LOT" 으로 따로 셉니다.<br>
         · <b>MES 소재 입고 연동</b>(mes_raw_sync.py)이 되면 <b>코일 = MES 입고번호+항번</b>이 됩니다. LOT 이름은 업체가 재사용하므로
           같은 LOT 이라도 입고번호가 다르면 다른 코일이고, 화면에서는 <b>LOT#입고번호</b>로 구분합니다.<br>
-        · 소진 판정도 MES 그대로: <b>투입완료</b>(설비에서 내림)는 전량 소진, <b>장착중</b>은 MES 사용중량만큼 차감, <b>미투입</b>은 입고중량 그대로.
+        · 소진 판정도 MES 그대로: <b>투입완료</b>(설비에서 내림)는 실사·재고조정분까지 남은 것 전량 소진, <b>장착중</b>은 MES 사용중량만큼 차감, <b>미투입</b>은 입고중량 그대로.
+          다 쓴 뒤 남은 조각을 보관하면 <b>잔재반납</b>으로 등록하세요 — 재고로 남습니다.
           원단위 추정·수입검사 코일 생성은 쓰지 않습니다.<br>
         · <b>1개당 사용량</b>은 ① 등록된 원단위 → ② 품번 마스터(47품번) → ③ MES 소요g 순으로 찾습니다.
           따로 등록하지 않아도 대부분 자동으로 차감됩니다.<br>
@@ -6198,11 +6199,12 @@ body.qp-on{overflow:hidden}
           · 다 확인했으면 <b>[✔ 나머지 전산값 그대로]</b>로 미입력분 일괄 확인 (실제로 본 코일만)<br>
           · 적어 온 엑셀은 <b>코일No, 실사kg</b> 두 칸으로 저장해 <b>[📥 실사값 올리기]</b></td></tr>
         <tr><td class="c">6</td><td class="l"><b>차이 확인</b></td><td class="l">행 색 — <span class="pos">초록 = 일치</span> · <span class="neg">빨강 = 과다/부족</span> · 흰색 = 미실사. 빨간 행은 코일번호·HEAT를 다시 확인합니다.</td></tr>
-        <tr><td class="c">7</td><td class="l"><b>[✅ 조정전표 발행]</b></td><td class="l">전산과 다른 코일만 <b>재고조정(+/−) 전표</b>가 발행되고 실사값은 비워집니다. [입출고 내역]에서 「실사조정 (전산 → 실사)」으로 확인합니다.</td></tr>
+        <tr><td class="c">7</td><td class="l"><b>[✅ 조정전표 발행]</b></td><td class="l">전산과 다른 코일만 <b>재고조정(+/−) 전표</b>가 발행되고 실사값은 비워집니다. [입출고 내역]에서 「실사조정 (전산 → 실사)」으로 확인합니다.<br>
+          · 실사값을 넣은 뒤 MES에서 투입완료된 코일은 <b>「다 씀」</b>으로 표시되고 전표를 내지 않습니다.</td></tr>
       </tbody></table>
       <div class="hint">· <b>MES에 없는 코일</b>(잘못 등록·중복 입고)은 실사로 0 처리하지 말고 <b>MES에서 입고를 삭제</b>하세요. 다음 MES 동기화 때 웹앱에서도 같이 빠집니다(LOT 기록 정리).<br>
         · <b>MES에 있는데 실사표에 없는 코일</b>은 [원소재 ▸ 코일 목록] 상태 필터로 찾아보고, 그래도 없으면 MES 입고 등록을 확인합니다.<br>
-        · 코일 잔량은 MES 투입 상태로 계산합니다 — <b>장착중 = 입고중량 − 사용중량</b>, <b>투입완료 = 0</b>. 실사 차이가 반복되는 코일은 MES 장착·투입완료 처리가 빠졌는지 먼저 확인하세요.<br>
+        · 코일 잔량은 MES 투입 상태로 계산합니다 — <b>장착중 = 입고중량 − 사용중량</b>, <b>투입완료 = 0</b>(실사 조정분까지 함께 빠짐). 다 쓴 뒤 남은 조각은 [관리 도구 ▸ 소재 입출고 직접 입력]에서 <b>잔재반납</b>으로 등록하면 재고로 남습니다. 실사 차이가 반복되는 코일은 MES 장착·투입완료 처리가 빠졌는지 먼저 확인하세요.<br>
         · 월말 원자재 마감(원소재 ▸ 📅 월마감)은 실사 조정 후 확정하세요.</div>
     </div>
 
@@ -8453,6 +8455,18 @@ function coilAge(c){ return c.d?Math.floor((new Date(rawAsOf()||today())-new Dat
 const RAW_LONG=90;
 function isDeadCoil(c){ return !isOff(c)&&!RAW_SKIP.test(c.sup||'')&&coilSt(c)==='대기'&&remOf(c)>0.5&&coilAge(c)>RAW_LONG; }
 
+/* ── 다 쓴 코일에서 뺄 양 ─────────────────────────────────────
+   MES 투입완료 코일은 그때 남아 있던 것을 전부 뺀다 = 입고중량 ± 다 쓰기 전에 넣은 실사·수기 조정.
+   전에는 입고중량만 빼서, 실사로 늘린 kg 은 다 쓴 뒤에도 재고에 남고 줄인 kg 은 두 번 빠졌다.
+   다 쓴 뒤에 넣은 전표(잔재반납 등)는 재고에 남는다. 이미 있던 전표(2026-12-30 전)는 계산을 바꾸지 않는다 */
+const ADJ_FROM='2026-12-30';
+const usedDay=c=>c.mes&&c.mes.st==='2'?(c.mes.pout||c.mes.pon||c.d||''):'';
+/* 다 쓴 뒤에 넣은 전표인가 — ① 넣을 때 이미 투입완료로 보였다(po = 그때의 완료일) ② 잔재반납은 완료일부터(완료 자료는 다음 날 아침에 온다)
+   ③ po 가 없는 옛 화면 전표는 날짜로. 실사 조정(cnt)과 슬릿 분할은 언제나 다 쓰기 전 잔량을 맞춘 것이다 */
+const aftUsed=(m,dn)=>m.po?m.po>=dn:m.k==='잔재반납'?m.d>=dn:m.po==null&&!m.cnt&&!m.split&&m.d>dn;
+function adjOf(c){ const dn=usedDay(c);
+  return mledOf(c.id).reduce((a,m)=>m.auto||!(m.ua||m.d>=ADJ_FROM)||(dn&&aftUsed(m,dn))?a:a+(mKindIO(m.k)==='I'?m.q:-m.q),0); }
+
 /* ── 원단위 FIFO 자동차감 ─────────────────────────────────── */
 function autoBom(verbose){
   /* 1개당 소재 사용량(kg) — 등록된 원단위 → 품번 마스터 → MES 설비 순 */
@@ -8487,17 +8501,20 @@ function autoBom(verbose){
   const src=(useMes||S.mesMode)?[]:S.led.filter(r=>r.k==='생산입고'&&r.q>0&&r.d>=BD&&bomOf(r.pn)&&!isFreeKey(r.pn));
   const M=new Map(S.mesMode?[]:src.map(r=>[r.id,r]));
   RU.forEach(x=>M.set('RU|'+x.k,x));
-  /* 장착중 사용중량이 입고중량보다 크면(MES 에서 같은 HEAT 의 다른 코일 사용량이 섞이는 등) 입고중량까지만 뺀다 — 잔량이 마이너스로 재고를 깎지 않게 */
-  MC.forEach(c=>{ const q=c.mes.st==='2'?(+c.wt||0):c.mes.st==='1'?Math.min(c.mes.usew,+c.wt||0):0; if(q>0.01)M.set('INV|'+c.src,{d:(c.mes.st==='2'?(c.mes.pout||c.mes.pon):c.mes.pon)||c.d,q,c}); });
+  /* 장착중 사용중량이 남은 것보다 크면(MES 에서 같은 HEAT 의 다른 코일 사용량이 섞이는 등) 남은 것까지만 뺀다 — 잔량이 마이너스로 재고를 깎지 않게 */
+  MC.forEach(c=>{ const st=c.mes.st; if(st!=='1'&&st!=='2')return;
+    const w=+c.wt||0, a=Math.round(adjOf(c)*100)/100, all=a?Math.max(0,Math.round((w+a)*100)/100):w, q=st==='2'?all:Math.min(c.mes.usew,all);
+    if(q>0.01)M.set('INV|'+c.src,{d:(st==='2'?(c.mes.pout||c.mes.pon):c.mes.pon)||c.d,q,c,a}); });
   /* 비고의 설비 이름 — 설비 이름표가 나중에 도착해도(처음 여는 PC) 이름이 맞게 따라간다 */
-  const invNote=c=>(c.mes.st==='2'?'MES 투입완료 · ':'MES 장착중 · ')+eqName(c.mes.mc)+(c.mes.sq?' · '+nf(c.mes.sq)+'shot':'');
+  const invNote=({c,a})=>(c.mes.st==='2'?'MES 투입완료 · ':'MES 장착중 · ')+eqName(c.mes.mc)+(c.mes.sq?' · '+nf(c.mes.sq)+'shot':'')
+    +(a&&c.mes.st==='2'?' · 입고 '+kg(c.wt)+(a>0?' + ':' − ')+'조정 '+kg(Math.abs(a)):'');
   let del=0, ren=0;
   for(let i=S.mled.length-1;i>=0;i--){
     const m=S.mled[i]; if(!m.auto)continue;
     const r=M.get(m.ref);
     const same=r&&(String(m.ref).indexOf('RU|')===0?(m.bq===r.kg&&m.d===r.d)
                  :String(m.ref).indexOf('INV|')===0?(m.bq===r.q&&m.d===r.d&&m.cid===r.c.id):(m.bq===r.q&&m.d===r.d));
-    if(same&&String(m.ref).indexOf('INV|')===0){ const n=invNote(r.c); if(m.n!==n){ m.n=n; ren++; } }
+    if(same&&String(m.ref).indexOf('INV|')===0){ const n=invNote(r); if(m.n!==n){ m.n=n; ren++; } }
     if(!same||m.sh){S.mled.splice(i,1);del++;}   /* 미배정분은 매번 다시 시도 (코일이 새로 들어오면 배정된다) */
   }
   const done=new Set(S.mled.filter(m=>m.auto).map(m=>m.ref));
@@ -8531,7 +8548,7 @@ function autoBom(verbose){
   MC.forEach(c=>{
     const ref='INV|'+c.src; const r=M.get(ref); if(!r||done.has(ref))return;
     S.mled.push({id:S.mseq++,d:r.d,cid:c.id,cno:c.cno,k:'생산투입',q:Math.round(r.q*100)/100,pn:c.mes.pn||'',
-      n:invNote(c),by:'AUTO',auto:1,ref,bq:r.q}); REM.set(c.id,R(c)-r.q); add++; invN++; invKg+=r.q; });
+      n:invNote(r),by:'AUTO',auto:1,ref,bq:r.q}); REM.set(c.id,R(c)-r.q); add++; invN++; invKg+=r.q; });
   /* ── MES 실사용 중량으로 차감 (MES 입고 자료가 없을 때) ── */
   let ruHit=0,ruKg=0;
   if(useMes){
@@ -8645,6 +8662,8 @@ function autoBom(verbose){
 function cntTargets(){
   return S.coils.map((c,i)=>({c,i})).filter(({c})=>!isOff(c)&&(c.ct!=null||(!/^(소진|반품)$/.test(coilSt(c))&&remOf(c)>0.5)));
 }
+/* 실사값을 넣어 둔 사이 MES 에서 투입완료된 코일 — 센 것을 다 썼으므로 조정하지 않는다 (전에는 실사값 전부가 재고조정(+)로 되살아났다) */
+const cntUsed=c=>c.ct!=null&&usedDay(c)!=='', cntV=c=>cntUsed(c)?remOf(c):+c.ct||0;
 function cntAllOk(){
   const T=cntTargets().filter(({c})=>c.ct==null);
   if(!T.length){toast('이미 모두 입력되어 있습니다');return;}
@@ -8767,19 +8786,21 @@ function applyCoilCount(){
   const d0=$('cntD2').value||today(), by=$('cntBy').value.trim()||S.user||'실사';
   const R=cntTargets().filter(({c})=>c.ct!=null);
   if(!R.length){toast('실사값을 먼저 입력하세요');return;}
-  const diff=R.map(({c})=>({c,sys:Math.round(remOf(c)*100)/100,real:+c.ct||0}))
+  const gone=R.filter(({c})=>cntUsed(c)&&+c.ct>0.05).map(({c})=>c);
+  const goneTx=gone.length?'실사값을 넣은 뒤 다 쓴 코일 '+gone.length+'본은 조정하지 않습니다 ('+gone.slice(0,5).map(c=>c.cno+' '+usedDay(c).slice(5)).join(', ')+(gone.length>5?' 외':'')+').\n실물이 남아 있으면 [소재 입출고 직접 입력]에서 잔재반납으로 등록하세요.':'';
+  const diff=R.filter(({c})=>!cntUsed(c)).map(({c})=>({c,sys:Math.round(remOf(c)*100)/100,real:+c.ct||0}))
               .map(o=>Object.assign(o,{gap:Math.round((o.real-o.sys)*100)/100}))
               .filter(o=>Math.abs(o.gap)>0.05);
   if(!diff.length){
     S.coils.forEach(c=>{delete c.ct;});
-    save(); render(); toast('전산과 차이가 없습니다 · 실사 완료로 기록했습니다'); return;
+    save(); render(); toast('전산과 차이가 없습니다 · 실사 완료로 기록했습니다'); if(goneTx)alert(goneTx); return;
   }
   const plus=diff.filter(o=>o.gap>0), minus=diff.filter(o=>o.gap<0);
   if(!confirm('실사 결과 차이가 있는 코일 '+diff.length+'본에 재고조정 전표를 발행합니다.\n\n'
     +'  · 실사가 많음(+) '+plus.length+'본 / '+kg(plus.reduce((a,o)=>a+o.gap,0))+' kg\n'
     +'  · 실사가 적음(−) '+minus.length+'본 / '+kg(Math.abs(minus.reduce((a,o)=>a+o.gap,0)))+' kg\n\n'
     +diff.slice(0,8).map(o=>'  '+o.c.cno+' : 전산 '+kg(o.sys)+' → 실사 '+kg(o.real)+' ('+(o.gap>0?'+':'')+kg(o.gap)+')').join('\n')
-    +(diff.length>8?'\n  … 외 '+(diff.length-8)+'본':'')+'\n\n발행할까요?'))return;
+    +(diff.length>8?'\n  … 외 '+(diff.length-8)+'본':'')+(goneTx?'\n\n'+goneTx:'')+'\n\n발행할까요?'))return;
   diff.forEach(o=>{
     S.mled.push({id:S.mseq++,uid:ledUid('C'+d0.replace(/-/g,'')+'|'+o.c.cno),ua:nowIso(),d:d0,cid:o.c.id,cno:o.c.cno,
       k:o.gap>0?'재고조정(+)':'재고조정(-)',q:Math.abs(o.gap),pn:'',
@@ -10913,7 +10934,7 @@ function rRaw(){
     R.forEach(o=>{ o.sn=supNm(o.c.sup); o.mk=cntMk(o.c); });
     R.sort((x,y)=>x.sn.localeCompare(y.sn,'ko')||String(x.c.mt||'').localeCompare(String(y.c.mt||''))||(+x.c.t||0)-(+y.c.t||0)||(+x.c.w||0)-(+y.c.w||0)||String(x.c.cno).localeCompare(String(y.c.cno)));
     const agg=L=>{ const n=L.length, d=L.filter(({c})=>c.ct!=null), sys=L.reduce((a,{c})=>a+remOf(c),0);
-      const real=d.reduce((a,{c})=>a+(+c.ct||0),0), gap=d.reduce((a,{c})=>a+((+c.ct||0)-remOf(c)),0);
+      const real=d.reduce((a,{c})=>a+cntV(c),0), gap=d.reduce((a,{c})=>a+(cntV(c)-remOf(c)),0);
       return {n,dn:d.length,sys,real,gap:Math.round(gap*10)/10}; };
     const grpRows=(rowFn,subFn,hdFn)=>{ let h='',n=0; const S2=[...new Set(R.map(o=>o.sn))];
       S2.forEach(sn=>{ const G=R.filter(o=>o.sn===sn), M=[...new Set(G.map(o=>o.mk))]; n=0;   /* 번호는 업체마다 1부터 */
@@ -10923,7 +10944,7 @@ function rRaw(){
       return h; };
     const done=R.filter(({c})=>c.ct!=null).length;
     let gPlus=0,gMinus=0,nGap=0;
-    R.forEach(({c})=>{ if(c.ct==null)return; const g=(+c.ct||0)-remOf(c);
+    R.forEach(({c})=>{ if(c.ct==null)return; const g=cntV(c)-remOf(c);
       if(Math.abs(g)>0.05){nGap++; if(g>0)gPlus+=g; else gMinus+=g;} });
     $('gt-raw').innerHTML='재고 실사 · 대상 <b>'+R.length+'</b>본 · 입력 <b>'+done+'</b>본'
       +(nGap?' · <b style="color:#B3261E">차이 '+nGap+'본</b>':'')
@@ -10944,8 +10965,8 @@ function rRaw(){
     $('tRaw').innerHTML=`<thead><tr><th>No</th><th>코일 No.</th><th>규격</th><th>공급업체</th><th>보관위치</th>
       <th>상태</th><th>전산 잔량(kg)</th><th>실사 잔량(kg)</th><th>있음</th><th>없음</th><th>차이(kg)</th><th>판정</th></tr></thead><tbody>`
      +(R.length?grpRows(({c,i},n)=>{
-        const sys=Math.round(remOf(c)*10)/10;
-        const has=c.ct!=null, g=has?Math.round(((+c.ct||0)-sys)*10)/10:null;
+        const sys=Math.round(remOf(c)*10)/10, us=cntUsed(c);
+        const has=c.ct!=null, g=has?Math.round((cntV(c)-sys)*10)/10:null;
         const ok=has&&Math.abs(g)<=0.05;
         return `<tr ${has?(ok?'style="background:#F1F8F3"':'style="background:#FDECEA"'):''}>
          <td class="c">${n+1}</td>
@@ -10963,7 +10984,7 @@ function rRaw(){
             style="padding:3px 8px;font-size:11px;margin:2px">없음</button></td>
          <td class="${has?(ok?'pos':'neg'):''}" style="font-weight:700">${has?((g>0?'+':'')+kg(g)):'-'}</td>
          <td class="c" style="font-family:var(--sans);font-weight:700;color:${has?(ok?'#0B6B3A':'#B3261E'):'#93A0AB'}">
-            ${has?(ok?'일치':(g>0?'과다':'부족')):'미실사'}</td></tr>`;
+            ${us?'<span title="실사값을 넣은 뒤 MES 에서 투입완료 — 조정전표를 내지 않습니다">다 씀 '+esc(usedDay(c).slice(5))+'</span>':has?(ok?'일치':(g>0?'과다':'부족')):'미실사'}</td></tr>`;
        },(t,v,lv)=>{ const all=v.dn===v.n, okg=Math.abs(v.gap)<=0.05;
          return `<tr class="cntG${lv}"><td></td><td class="l" colspan="5">${esc(t)} <em>(${v.n}본${v.dn<v.n?' · 입력 '+v.dn:''})</em></td>
          <td>${kg(v.sys)}</td><td>${v.dn?kg(v.real):'-'}</td><td colspan="2"></td>
@@ -10973,7 +10994,7 @@ function rRaw(){
        :`<tr><td colspan="12" class="c" style="padding:30px;color:#93A0AB">실사할 코일이 없습니다.</td></tr>`)
      +`</tbody><tfoot><tr><td colspan="6" class="c">합　계 (${R.length}본 · 입력 ${done}본)</td>
        <td>${kg(R.reduce((a,{c})=>a+remOf(c),0))}</td>
-       <td>${kg(R.reduce((a,{c})=>a+(c.ct!=null?+c.ct:0),0))}</td>
+       <td>${kg(R.reduce((a,{c})=>a+(c.ct!=null?cntV(c):0),0))}</td>
        <td colspan="2"></td>
        <td>${gPlus||gMinus?((gPlus+gMinus>0?'+':'')+kg(gPlus+gMinus)):'-'}</td><td></td></tr></tfoot>`;
   }
@@ -11199,17 +11220,18 @@ function saveMio(){
     if(!t){ closeAll(); render(); toast('다른 PC에서 지운 전표입니다 — 필요하면 새로 등록하세요'); return; }
     if(t.auto){ toast('자동 차감 전표는 고칠 수 없습니다 — 재고조정(+/−) 전표를 새로 등록하세요'); return; }   /* 고치면 자동 차감이 다시 생겨 두 번 빠졌다 */
     if(!t.uid&&!t.mk)t.uid=ledKey(t);          /* 번호가 없던 옛 전표 — 고치기 전 내용을 번호로 (다른 PC 의 같은 전표와 짝이 맞게) */
+    if(t.cid!==c.id&&c.mes)o.po=usedDay(c);
     Object.assign(t,o); touchLed(t);
-  }else{const nm2=Object.assign({id:S.mseq++,uid:'M'+Date.now()+Math.random().toString(36).slice(2,6)},o);
+  }else{const nm2=Object.assign({id:S.mseq++,uid:'M'+Date.now()+Math.random().toString(36).slice(2,6)},o,c.mes?{po:usedDay(c)}:{});      /* po = 넣을 때 이미 다 쓴 코일이면 그 완료일 */
     S.mled.push(nm2); touchLed(nm2);}
-  dropX(); save(); render(); closeAll(); toast(cno+' '+o.k+' '+kg(q)+' kg '+(id?'수정':'등록'));
+  dropX(); save(); autoBom(false); render(); closeAll(); toast(cno+' '+o.k+' '+kg(q)+' kg '+(id?'수정':'등록'));
 }
 function delMio(){
   const t=S.mled.find(x=>x.id===+$('mId').value);
   if(!t||t.auto){ closeAll(); render(); return; }
   if(!confirm('이 원소재 전표를 삭제할까요?\n(다른 PC에서도 함께 지워집니다)'))return;
   markLed(t); S.mled=S.mled.filter(x=>x!==t);
-  save(); render(); closeAll(); toast('삭제되었습니다');
+  save(); autoBom(false); render(); closeAll(); toast('삭제되었습니다');
 }
 
 /* ── 원단위(BOM) 모달 ─────────────────────────────────────── */
@@ -11864,13 +11886,13 @@ function mcEq(e,x){
   </td></tr>`;
 }
 function mcRawCnt(c,i){
-  const sys=Math.round(remOf(c)*10)/10;
-  const has=c.ct!=null, g=has?Math.round(((+c.ct||0)-sys)*10)/10:null;
+  const sys=Math.round(remOf(c)*10)/10, us=cntUsed(c);
+  const has=c.ct!=null, g=has?Math.round((cntV(c)-sys)*10)/10:null;
   const ok=has&&Math.abs(g)<=0.05;
   return `<tr style="${has?(ok?'border-color:#8ec5a3':'border-color:#e0a9a2'):''}"><td>
     <div class="mtitle"><span class="pn">${esc(c.cno)}</span>
       <span class="tag" style="background:#EEF2F6;color:#4a5968">${coilSt(c)}</span>
-      ${has?`<span class="tag" style="background:${ok?'#E4F1EA':'#FBE9E7'};color:${ok?'#0B6B3A':'#B3261E'}">${ok?'일치':(g>0?'과다 +'+kg(g):'부족 '+kg(g))}</span>`:''}</div>
+      ${has?`<span class="tag" style="background:${ok?'#E4F1EA':'#FBE9E7'};color:${ok?'#0B6B3A':'#B3261E'}">${us?'실사 뒤 다 씀 '+esc(usedDay(c).slice(5)):ok?'일치':(g>0?'과다 +'+kg(g):'부족 '+kg(g))}</span>`:''}</div>
     <div class="mrow"><span>${esc(specNm(c))}</span><span>${esc(c.sup||'')}</span>
       ${c.lc?'<span>'+esc(c.lc)+'</span>':''}</div>
     <div class="mrow"><span>전산</span><b class="mbig">${kg(sys)}</b><span>kg</span></div>
